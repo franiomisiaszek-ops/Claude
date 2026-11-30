@@ -78,6 +78,20 @@ def parse_directory(text: str) -> dict[str, bool]:
     return out
 
 
+# A real ticker: 1-5 letters, maybe a share class ("BRK.B"). Alpaca's list also holds
+# internal codes (CUSIP-like "L0164E108", "J010799") that no price request accepts.
+VALID_TICKER = re.compile(r"^[A-Z]{1,5}(\.[A-Z]{1,2})?$")
+
+
+def clean_symbol(raw: str) -> str | None:
+    """The ticker to ask prices for, or None for a code that is not a ticker.
+
+    Alpaca renames delisted stocks "KERX_DELISTED"; their prices are under "KERX".
+    """
+    symbol = raw.strip().upper().split("_", 1)[0]
+    return symbol if VALID_TICKER.match(symbol) else None
+
+
 def symbol_frame(
     assets: Iterable[Mapping[str, Any]], etf_flags: Mapping[str, bool]
 ) -> pl.DataFrame:
@@ -85,7 +99,7 @@ def symbol_frame(
     rows = []
     for asset in assets:
         exchange = str(asset.get("exchange") or "")
-        symbol = str(asset.get("symbol") or "")
+        symbol = clean_symbol(str(asset.get("symbol") or ""))
         if exchange not in LISTED_EXCHANGES or not symbol:
             continue
         if str(asset.get("class") or asset.get("asset_class") or "us_equity") != "us_equity":
@@ -103,4 +117,10 @@ def symbol_frame(
         })  # fmt: skip
     if not rows:
         return pl.DataFrame(schema=SYMBOL_SCHEMA)
-    return pl.DataFrame(rows, schema=SYMBOL_SCHEMA).unique("symbol", keep="first").sort("symbol")
+    # A ticker both listed today and delisted earlier: keep the listed one (same prices).
+    return (
+        pl.DataFrame(rows, schema=SYMBOL_SCHEMA)
+        .sort(pl.col("status") != "active")
+        .unique("symbol", keep="first")
+        .sort("symbol")
+    )

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time as time_module
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -42,7 +43,7 @@ from papertrader.d.store import (
     bars_frame,
     daily_frame,
 )
-from papertrader.d.symbols import NASDAQ_DIRECTORY, parse_directory, symbol_frame
+from papertrader.d.symbols import NASDAQ_DIRECTORY, VALID_TICKER, parse_directory, symbol_frame
 from papertrader.d.universe import daily_features, split_ratios, universe_on
 from papertrader.ingest.timeutil import NEW_YORK, at_new_york, new_york_date
 
@@ -62,6 +63,7 @@ WINDOW_DAYS = 45  # calendar days of daily bars behind each day's universe
 RECENT_OPEN = 40  # each run completes the first minutes of the latest 40 days first ...
 RECENT_FULL = 20  # ... and the whole days of the latest 20 (they need 14 days of history)
 BAD_REQUEST = frozenset({400, 404, 422})
+INVALID_SYMBOL = re.compile(r"invalid symbol:?\s*([A-Za-z0-9._/-]+)")
 FATAL = frozenset({401, 403})
 MAX_FAILED_IN_A_ROW = 3
 
@@ -280,6 +282,7 @@ class Downloader:
         self.clock = clock
         self.echo = echo or (lambda _message: None)
         self.bad_symbols: set[str] = set()
+        self._refused: set[str] | None = None
         self._symbols: pl.DataFrame | None = None
         self._calendar: list[date] = []
         self._dv5: dict[date, pl.DataFrame] = {}
@@ -320,25 +323,30 @@ class Downloader:
 
     def _bars(self, symbols: Sequence[str], timeframe: str, start: datetime, end: datetime,
               adjustment: str = "raw") -> dict[str, list[RawBar]]:  # fmt: skip
-        """Bars for some symbols. A symbol Alpaca refuses is set aside, not the whole request."""
+        """Bars for some symbols. A symbol Alpaca refuses is set aside, not the whole request:
+        its error names it, so it is dropped and the rest asked again (halving otherwise)."""
         wanted = [s for s in symbols if s not in self.bad_symbols]
-        if not wanted:
-            return {}
-        try:
-            return self.source.stock_bars(wanted, timeframe, start, end, adjustment=adjustment)
-        except SourceError as exc:
-            if exc.status not in BAD_REQUEST:
-                raise
-            if len(wanted) == 1:
-                self.bad_symbols.add(wanted[0])
-                log.info(
-                    "symbol refused, skipped", extra={"symbol": wanted[0], "error": str(exc)[:200]}
+        while wanted:
+            try:
+                return self.source.stock_bars(wanted, timeframe, start, end, adjustment=adjustment)
+            except SourceError as exc:
+                if exc.status not in BAD_REQUEST:
+                    raise
+                named = INVALID_SYMBOL.search(str(exc))
+                culprit = named.group(1) if named and named.group(1) in wanted else None
+                if culprit is None and len(wanted) == 1:
+                    culprit = wanted[0]
+                if culprit is None:
+                    half = len(wanted) // 2
+                    out = self._bars(wanted[:half], timeframe, start, end, adjustment)
+                    out.update(self._bars(wanted[half:], timeframe, start, end, adjustment))
+                    return out
+                self.bad_symbols.add(culprit)
+                log.debug(
+                    "symbol refused, skipped", extra={"symbol": culprit, "error": str(exc)[:200]}
                 )
-                return {}
-            half = len(wanted) // 2
-            out = self._bars(wanted[:half], timeframe, start, end, adjustment)
-            out.update(self._bars(wanted[half:], timeframe, start, end, adjustment))
-            return out
+                wanted = [s for s in wanted if s != culprit]
+        return {}
 
     def _minutes(self, symbols: Sequence[str], start: datetime, end: datetime) -> pl.DataFrame:
         rows: list[RawBar] = []
@@ -365,7 +373,8 @@ class Downloader:
         modified = self.store.mtime("meta", "symbols")
         fresh = modified is not None and time_module.time() - modified < SYMBOLS_MAX_AGE_SECONDS
         if fresh and not refresh:
-            self._symbols = self.store.read("meta", "symbols")
+            cached = self.store.read("meta", "symbols")
+            self._symbols = cached.filter(pl.col("symbol").str.contains(VALID_TICKER.pattern))
         else:
             frame = symbol_frame(self.source.assets(), self.source.etf_flags())
             if frame.is_empty():
@@ -375,9 +384,27 @@ class Downloader:
         return self._symbols
 
     def tradeable(self) -> list[str]:
-        """Every stock and ETF worth keeping daily bars for, plus the fixed list."""
+        """Every stock and ETF worth keeping daily bars for, plus the fixed list, without
+        the ones Alpaca refused before."""
         frame = self.symbols().filter(pl.col("kind") != "other")
-        return sorted(set(frame["symbol"].to_list()) | set(self.data.fixed))
+        wanted = set(frame["symbol"].to_list()) | set(self.data.fixed)
+        return sorted(wanted - self.refused())
+
+    def refused(self) -> set[str]:
+        """Symbols Alpaca refused in an earlier run: never asked again."""
+        if self._refused is None:
+            self._refused = (
+                set(self.store.read("meta", "refused")["symbol"].to_list())
+                if self.store.exists("meta", "refused")
+                else set()
+            )
+        return self._refused
+
+    def save_refused(self) -> None:
+        new = self.bad_symbols - self.refused()
+        if new:
+            self._refused = self.refused() | new
+            self.store.write("meta", "refused", pl.DataFrame({"symbol": sorted(self._refused)}))
 
     def trading_days(self) -> list[date]:
         """Finished trading days from desk.data.start (up to desk.data.end, if set)."""
@@ -552,6 +579,12 @@ class Downloader:
     def run(self, *, minutes: float | None = None,
             datasets: Collection[str] = ("daily", "open", "full", "crypto")) -> Progress:  # fmt: skip
         """Fetch what is missing: the latest days first, then the backlog from the oldest."""
+        try:
+            return self._run(minutes, datasets)
+        finally:
+            self.save_refused()  # even after a stop: refused symbols are never asked again
+
+    def _run(self, minutes: float | None, datasets: Collection[str]) -> Progress:
         progress = Progress()
         deadline = self.clock() + minutes * 60 if minutes else None
         self.symbols()

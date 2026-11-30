@@ -53,7 +53,7 @@ SPECS: dict[str, Spec] = {
     "DDD": Spec(base=25.0, exchange="NYSE"),
     "GONE": Spec(base=30.0, last_day=date(2024, 1, 10), status="inactive"),
     "SPY": Spec(base=470.0, volume=80_000_000, exchange="ARCA", name="SPDR S&P 500 ETF Trust"),
-    "ETF1": Spec(base=60.0, exchange="ARCA", name="Example Sector ETF"),
+    "ETFX": Spec(base=60.0, exchange="ARCA", name="Example Sector ETF"),
     "BAD": Spec(base=20.0),
 }
 EXTRA_ASSETS = [

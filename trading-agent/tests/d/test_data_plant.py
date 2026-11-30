@@ -20,7 +20,7 @@ from papertrader.d.history import Downloader, SourceError, run_download
 from papertrader.d.models import DataPart, DBase
 from papertrader.d.report import coverage
 from papertrader.d.store import BAR_SCHEMA, Store, StoreBusyError, StoreFullError, bars_frame
-from papertrader.d.symbols import classify, parse_directory, symbol_frame
+from papertrader.d.symbols import classify, clean_symbol, parse_directory, symbol_frame
 from papertrader.d.universe import daily_features, split_ratios, universe_on
 from papertrader.db.session import make_session_factory
 
@@ -96,6 +96,9 @@ def test_symbols_are_sorted_into_stocks_etfs_and_the_rest() -> None:
         {"SPY": True},
     )  # fmt: skip
     assert frame["symbol"].to_list() == ["OLD", "SPY"]  # OTC left out, delisted kept
+    assert clean_symbol("KERX_DELISTED") == "KERX" and clean_symbol("BRK.B") == "BRK.B"
+    assert clean_symbol("L0164E108") is None and clean_symbol("J010799") is None
+    assert clean_symbol("N014776_DELISTED") is None
     assert frame.filter(pl.col("symbol") == "SPY")["exchange"][0] == "ARCA"
 
 
@@ -173,16 +176,16 @@ def test_the_universe_is_point_in_time() -> None:
             ("BIG", d, 50, 50, 1e6),
             ("PENNY", d, 3, 3, 1e8),
             ("THIN", d, 20, 20, 1e4),
-            ("ETF1", d, 60, 60, 1e6),
+            ("ETFX", d, 60, 60, 1e6),
         ]
         if i != 4:  # HALT did not trade on day 4
             rows.append(("HALT", d, 40, 40, 1e6))
     feats = daily_features(daily(rows), adv_days=3)
-    symbols = pl.DataFrame({"symbol": ["BIG", "PENNY", "THIN", "ETF1", "HALT"], "kind": ["stock"] * 3 + ["etf", "stock"],
+    symbols = pl.DataFrame({"symbol": ["BIG", "PENNY", "THIN", "ETFX", "HALT"], "kind": ["stock"] * 3 + ["etf", "stock"],
                             "exchange": ["NYSE"] * 5})  # fmt: skip
     cfg = DeskUniverse(min_price=5, min_dollar_volume=20e6, scan_dollar_volume=5e6, adv_days=3)
-    universe = universe_on(days[5], days[4], feats, symbols, cfg, fixed=("ETF1",))
-    assert universe["symbol"].to_list() == ["BIG", "ETF1"]  # PENNY < $5, THIN too thin, HALT halted
+    universe = universe_on(days[5], days[4], feats, symbols, cfg, fixed=("ETFX",))
+    assert universe["symbol"].to_list() == ["BIG", "ETFX"]  # PENNY < $5, THIN too thin, HALT halted
     assert universe.filter(pl.col("symbol") == "BIG")["trade"][0] is True
 
 
@@ -211,11 +214,16 @@ def test_the_history_downloads_once_and_resumes(
         "BBB",
         "CCC",
         "DDD",
-        "ETF1",
+        "ETFX",
         "GONE",
         "SPY",
     }  # no OTC, warrants
     assert work.bad_symbols == {"BAD"}  # refused alone; its neighbours were still fetched
+    assert work.refused() == {"BAD"}  # remembered: never asked again
+    refusals = [c for c in source.calls if "BAD" in c["symbols"]]
+    assert len(refusals) == 1  # named in the error: one refused request in all, no halving
+    asked = {s for c in source.calls for s in c["symbols"]}
+    assert not {"L0164E108", "N014776", "GONE_DELISTED"} & asked  # junk codes never requested
     split = bars.filter((pl.col("symbol") == "AAA") & (pl.col("day") == date(2024, 1, 22)))[
         "split"
     ][0]
@@ -228,6 +236,7 @@ def test_the_history_downloads_once_and_resumes(
 
     again = FakeSource()
     progress = downloader(store, sessions, again).run()
+    assert not any("BAD" in c["symbols"] for c in again.calls)
     assert progress.rows == 0 and all(c["timeframe"] == "1Day" for c in again.calls) is True
 
 
