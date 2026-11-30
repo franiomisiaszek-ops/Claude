@@ -269,3 +269,15 @@ def test_cs_prices_never_ask_alpaca_for_the_last_15_minutes(c_engine: Engine) ->
     with make_session_factory(c_engine)() as session:
         assert refresh_live(session, bars, c_config().portfolio, now) == 1
     assert asked[0][0] == "1Day" and asked[0][2] <= now - timedelta(minutes=15)
+
+
+def test_c_monitor_knows_its_own_funds() -> None:
+    from papertrader.config import load_config
+    from papertrader.scheduler.jobs import managed_elsewhere
+
+    from ..conftest import PROJECT_ROOT
+
+    config = load_config(PROJECT_ROOT / "config" / "c.yaml")
+    managed = managed_elsewhere("C", config)
+    assert {"SGOV", "SHY", "USO", "UUP", "VNQ", "BIL"} <= managed and "TSLA" not in managed
+    assert managed_elsewhere("B", config) == frozenset()

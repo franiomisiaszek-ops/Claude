@@ -117,6 +117,7 @@ class TradingEngine:
         now: Callable[[], datetime] | None = None,
         sleep: Callable[[float], None] = clock_time.sleep,
         gate: Gate | None = None,
+        managed_elsewhere: frozenset[str] = frozenset(),
     ) -> None:
         self.sessions = sessions
         self.broker = broker
@@ -126,6 +127,8 @@ class TradingEngine:
         self.benchmark = config.universe.benchmark
         # X6 (systems B and C): a Telegram heads-up before each order, with Skip / Go now.
         self.gate = gate
+        # Positions this system holds through its own tables, not as trades (system C's funds).
+        self.managed_elsewhere = managed_elsewhere
 
     # ------------------------------------------------------------------ pause / resume
 
@@ -737,7 +740,7 @@ class TradingEngine:
                     select(m.Trade).where(m.Trade.status == m.TradeStatus.OPEN)
                 )
             }
-            for symbol in sorted(set(held) - set(open_trades)):
+            for symbol in sorted(set(held) - set(open_trades) - self.managed_elsewhere):
                 text = f"{symbol} is held in the paper account but not managed by this system"
                 warnings.append(text)
                 queue(

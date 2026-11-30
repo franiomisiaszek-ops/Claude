@@ -358,6 +358,19 @@ def test_reconcile_flags_positions_the_system_does_not_know(engine: Engine) -> N
     assert len([n for n in notes(engine) if n.startswith("ALERT")]) == 2  # once per day each
 
 
+def test_system_cs_funds_are_not_unknown_positions(engine: Engine) -> None:
+    from .helpers import Holding
+
+    trading, broker, _clock = make_engine(engine)
+    trading.managed_elsewhere = frozenset({"SGOV", "VNQ"})  # system C holds them through its plan
+    broker.prices.update({"SGOV": 100.0, "VNQ": 96.0, "TSLA": 300.0})
+    for symbol in ("SGOV", "VNQ", "TSLA"):
+        broker.holdings[symbol] = Holding(5, broker.prices[symbol])
+    assert trading.reconcile_positions() == [
+        "TSLA is held in the paper account but not managed by this system"
+    ]
+
+
 # ----------------------------------------------------------------------------- test orders
 
 

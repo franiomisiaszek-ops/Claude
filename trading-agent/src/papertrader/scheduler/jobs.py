@@ -150,6 +150,16 @@ def specs_for(system: str, config: AppConfig | None = None) -> tuple[JobSpec, ..
     return tuple(spec for spec in SPECS if spec.name in names)
 
 
+def managed_elsewhere(system: str, config: AppConfig) -> frozenset[str]:
+    """Positions a system holds through its own tables, not as trades: system C's funds
+    (so the monitor does not report them as unknown)."""
+    if system != "C":
+        return frozenset()
+    funds = config.portfolio.funds
+    return frozenset({f.ticker for f in funds} | {f.stand_in for f in funds if f.stand_in}
+                     | {config.portfolio.cash_fund})  # fmt: skip
+
+
 def _before(at: time, minutes: int) -> time:
     return (datetime.combine(date(2000, 1, 3), at) - timedelta(minutes=minutes)).time()
 
@@ -263,6 +273,7 @@ class Jobs:
             now=self.now,
             sleep=self.sleep,
             gate=self._gate(),
+            managed_elsewhere=managed_elsewhere(self.system, self.config),
         )
 
     def trading_day(self, day: date) -> TradingDay | None:
