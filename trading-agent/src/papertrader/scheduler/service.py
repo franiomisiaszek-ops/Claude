@@ -34,6 +34,7 @@ from papertrader.notify.service import (
 )
 from papertrader.runtime import Runtime
 from papertrader.scheduler.jobs import Jobs
+from papertrader.systems import SHOWN, SYSTEMS
 
 log = logging.getLogger(__name__)
 
@@ -174,7 +175,12 @@ def run_hub(runtime: Runtime) -> None:
         log.warning("telegram not configured: the hub only stores live numbers for the web app. Add "
                     "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env, then: docker compose restart hub")  # fmt: skip
     views = open_views(settings)
-    log.info("hub started", extra={"systems": sorted(views), "telegram": telegram_on})
+    # Systems the hub only sends messages for (alerts), without commands or the web app:
+    # D until its owner layer (phase D6).
+    hidden = tuple(name for name in SYSTEMS if name not in SHOWN)
+    backstage = open_views(settings, systems=hidden)
+    log.info("hub started", extra={"systems": sorted(views), "alerts_only": sorted(backstage),
+                                   "telegram": telegram_on})  # fmt: skip
     telegram = runtime.config.telegram
     brokers = {
         name: make_broker_factory(settings, view.config, name) for name, view in views.items()
@@ -210,7 +216,7 @@ def run_hub(runtime: Runtime) -> None:
     def send() -> None:
         client = make_client(settings)
         try:
-            for name, report in flush_all(dict(views), client, chat, telegram,
+            for name, report in flush_all({**views, **backstage}, client, chat, telegram,
                                           public_url=runtime.config.web.public_url).items():  # fmt: skip
                 if report.sent or report.failed or report.dropped or report.setup_problem:
                     log.info("telegram outbox", extra={"system": name, "sent": report.sent, "failed": report.failed,
@@ -220,7 +226,7 @@ def run_hub(runtime: Runtime) -> None:
             client.close()
 
     def refresh() -> None:
-        """Pick up B or C once they have been set up, without a restart."""
+        """Pick up B, C or D once they have been set up, without a restart."""
         for name, view in open_views(settings, skip=set(views)).items():
             # Replace, never change, the dicts: the sender and the bot may be reading them.
             if bot is not None:
@@ -229,6 +235,9 @@ def run_hub(runtime: Runtime) -> None:
             brokers[name] = make_broker_factory(settings, view.config, name)
             views[name] = view
             log.info("hub now serves another system", extra={"system": name})
+        for name, view in open_views(settings, skip=set(backstage), systems=hidden).items():
+            backstage[name] = view
+            log.info("hub now sends another system's alerts", extra={"system": name})
 
     def comparison() -> None:
         """The weekly A vs B vs C message (docs/PREREGISTRATION.md)."""

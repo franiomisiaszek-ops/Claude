@@ -31,6 +31,7 @@ A multi-agent stock research system that **paper-trades** on Alpaca and reports 
 | 8 | Dashboard + deployment guide | **done** (the dashboard is now the web app, X5) |
 | 9 | Run on paper for 4-8 weeks | replaced by the three-way experiment |
 | X0-X6 | **Three-way experiment**: A (this system, frozen) vs B (better decisions) vs C (ETF trend portfolio), each on its own paper account | X0-X6 **done**; see [docs/EXPERIMENT.md](docs/EXPERIMENT.md) |
+| D1-D8 | **System D, "The Desk"**: an AI day-trading desk on its own paper account, with alerts to copy on Avanza. Not part of the experiment | D1 (its data plant) **built**; see [docs/D_RESEARCH.md](docs/D_RESEARCH.md) |
 
 Right now the program can load and refresh all its data, run the research agents and the
 judge, trade their decisions on the Alpaca paper account, send everything to you on
@@ -596,6 +597,8 @@ by accident. `papertrader check` shows which keys are present (names only, never
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Phase 6 | Telegram's @BotFather |
 | `ALPACA_B_API_KEY`, `ALPACA_B_SECRET_KEY` | Experiment (X1) | A second Alpaca **paper** account, for system B |
 | `ALPACA_C_API_KEY`, `ALPACA_C_SECRET_KEY` | Experiment (X4) | A third Alpaca **paper** account, for system C |
+| `ALPACA_D_API_KEY`, `ALPACA_D_SECRET_KEY` | System D (D1) | A paper account on a **second Alpaca login** (one login has about three paper accounts) |
+| `D_DATA_DIR` (not a key) | System D (D1) | Where D keeps its market history, e.g. `E:/papertrader/d-data` |
 | `TIINGO_API_KEY` (free) | Experiment (X4) | tiingo.com: price history for system C's 20-year backtest |
 | `MARKETDATA_API_KEY` (optional, paid) | Experiment (X2) | MarketData.app, only if you decide to subscribe (system B, switch 8) |
 | `FMP_API_KEY` (optional, paid) | Experiment (X2) | Financial Modeling Prep, only if you decide to subscribe (system B, switch 9) |
@@ -642,13 +645,14 @@ Tests never touch the network and need no keys.
 
 ```
 config.yaml            behaviour: schedule, risk limits, models, budget (no secrets)
-config/                each experiment system's own settings: a.yaml (frozen), b.yaml, c.yaml
+config/                each system's own settings: a.yaml (frozen), b.yaml, c.yaml, d.yaml
 .env.example           template for your private keys
-docker-compose.yml     db + app (A) + app-b + app-c + hub + web + backup
+docker-compose.yml     db + app (A) + app-b + app-c + app-d + hub + web + backup
 docs/WINDOWS.md        running it on your PC: power, backups, updates, troubleshooting
 docs/EXPERIMENT.md     the three-way experiment: set-up, commands, freeze rules
 docs/PREREGISTRATION.md how the systems are judged, written before the data
 docs/WEBAPP.md         the iPhone web app: what it shows, security, Tailscale set-up
+docs/D_RESEARCH.md     system D, the day-trading desk: design, research, its data plant
 scripts/               backup.sh and restore.sh (run inside the backup container), make_icons.py
 src/papertrader/
   ingest/              data loading: one file per source, plus pipeline.py
@@ -656,11 +660,12 @@ src/papertrader/
   config.py            reads and validates config.yaml and .env
   logging_setup.py     JSON logs
   runtime.py           startup checks
-  systems.py           the experiment's systems A, B, C and where each keeps its data
+  systems.py           the systems A, B, C, D and where each keeps its data
   hub.py               one Telegram bot for all systems
   b/                   system B: decision layer, signals, backtest, Fable test, intraday scanner, post-mortems
   experiment/          measuring A vs B vs C vs SPY (pre-registered)
   c/                   system C: rules, data, backtest, daily trades, review, live trading
+  d/                   system D: its Parquet history, universe, cost models (phase D1)
   cli.py               the `papertrader` command
   db/                  tables, migrations, sessions
   scheduler/           the long-running service: the schedule, jobs, watchdog

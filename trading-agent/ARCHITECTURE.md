@@ -728,6 +728,25 @@ never a page with data.
 | News | `notify/news.py` | Bullets: headline, why it matters (the citing agent's claim, else the stored labels), source, plain web link only |
 | /ask | `notify/ask.py` | A compact summary of the systems' data and a Haiku answer from it only; purpose "ask" in B's spending, outside B's budget and the comparison |
 
+## System D, the day-trading desk (phase D1)
+
+`d/`: a fourth system, **not part of the experiment**, built in phases
+([docs/D_RESEARCH.md](docs/D_RESEARCH.md)). It has its own schema (`sys_d`), config
+(`config/d.yaml`, section `desk`), Alpaca login (`ALPACA_D_*`) and container (`app-d`). The
+hub sends its alerts tagged [D]; the hub's commands and the web app show it from phase D6
+(`systems.SHOWN`). Phase D1 is its data plant:
+
+| Part | Where | What |
+|---|---|---|
+| Store | `d/store.py` | Parquet files under `D_STORE` (`D_DATA_DIR` on the PC): `meta/`, `daily/` (yearly), `open/`, `full/`, `crypto/` (one file a day); atomic writes, a size limit, one writer at a time (a lock file) |
+| Manifest | `d/models.py` (`d_data_parts`) | Which files are finished (done / empty / failed / open), rows, bytes, time taken |
+| Symbols | `d/symbols.py` | Alpaca's assets, active and delisted, no OTC; stock / etf / other from Nasdaq Trader's directory, else the name |
+| Universe | `d/universe.py` | Per-day features from earlier days only; prices as traded; the `split` link between bars; the scan and trade universes |
+| Downloader | `d/history.py`, job `d_data` | Daily bars (raw and split-adjusted from one download, so the split is measured), the first 15 minutes of every scanned stock and the gappers' pre-market, whole days for the top 50 in play by first-5-minute dollar volume vs 14 days, the fixed list, Bitcoin. Latest days first, then the backlog; time-limited; refused symbols set aside; fatal errors (401/403) stop |
+| Bad ticks | `d/clean.py` | `suspect` flag from earlier bars only |
+| Estimate, report | `d/estimate.py`, `d/report.py` | Sample days measured in a temporary folder and scaled up; coverage and survivorship |
+| Costs | `d/costs.py` | Backtest costs (spread by liquidity and time of day, slippage, SEC and FINRA fees), the realism haircut, Bitcoin fees, Avanza courtage and currency exchange in R |
+
 ## Design rules
 
 ### 1. Paper trading only

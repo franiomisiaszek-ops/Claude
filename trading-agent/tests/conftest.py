@@ -24,6 +24,7 @@ _ENV_VARS = (
     "PAPERTRADER_CONFIG", "DATA_DIR", "LOG_LEVEL", "LOG_FORMAT",
     "APCA_API_BASE_URL", "ALPACA_BASE_URL", "ALPACA_API_BASE_URL", "SYSTEM",
     "ALPACA_B_API_KEY", "ALPACA_B_SECRET_KEY", "ALPACA_C_API_KEY", "ALPACA_C_SECRET_KEY", "BACKUPS_DIR",
+    "ALPACA_D_API_KEY", "ALPACA_D_SECRET_KEY", "D_STORE",
 )  # fmt: skip
 
 
@@ -63,7 +64,7 @@ def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[str
         with engine.begin() as conn:
             conn.execute(text("DROP SCHEMA public CASCADE"))
             conn.execute(text("CREATE SCHEMA public"))
-            for schema in ("sys_b", "sys_c"):  # systems B and C of the experiment
+            for schema in ("sys_b", "sys_c", "sys_d"):  # systems B, C and D
                 conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
 
     _reset()

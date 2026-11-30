@@ -25,8 +25,8 @@ RUN uv sync --frozen --no-dev
 
 # Run as an ordinary user, not root.
 RUN useradd --create-home --uid 1000 app \
-    && mkdir -p /app/data /app/reports \
-    && chown -R app:app /app/data /app/reports
+    && mkdir -p /app/data /app/reports /app/d-data \
+    && chown -R app:app /app/data /app/reports /app/d-data
 USER app
 
 CMD ["papertrader", "run"]

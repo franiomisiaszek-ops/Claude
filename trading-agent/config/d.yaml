@@ -1,0 +1,91 @@
+# SYSTEM D - "The Desk", the AI day-trading desk (docs/D_RESEARCH.md). PAPER trading on
+# its own Alpaca paper account, on a second Alpaca login (keys ALPACA_D_API_KEY and
+# ALPACA_D_SECRET_KEY in .env). D is not part of the A/B/C experiment.
+# Phase D1: only its data plant runs (the "desk" section at the end). Telegram is sent by
+# the hub. Claude budget: $60 a month (used from phase D4 on).
+# Every value is checked at startup; a typo or an out-of-range number stops the program
+# with a readable error. Run `papertrader check` after editing.
+
+universe:
+  index: sp500
+  benchmark: SPY
+
+# Times are New York time, trading days only (holidays and half days come from the
+# Alpaca market calendar).
+schedule:
+  timezone: America/New_York
+  heartbeat_grace_minutes: 15 # alert if a job is this late
+
+# Claude API spend, enforced in code by the cost governor (phase D4 on).
+budget:
+  monthly_usd: 60
+  warn_at: 0.70
+  degrade_at: 0.80     # from 80%: only the best candidates reach the AI desk
+  hard_stop_at: 1.0    # at 100%: rules and models only, no AI, until next month
+  daily_overspend_factor: 1.5
+  batch_discount: 0.5  # Message Batches API is billed at 50%
+  # USD per million tokens (Anthropic list prices, checked 2026-11-03).
+  # cache_write is the 5-minute cache price (1.25x input). Update if prices change.
+  prices:
+    claude-opus-5-5:   { input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00 }
+    claude-sonnet-5-5: { input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50 }
+    claude-haiku-5-5:  { input: 0.10, output: 0.50,  cache_read: 0.01, cache_write: 0.125 }
+    claude-fable-5-2:  { input: 8.00, output: 40.00, cache_read: 0.20, cache_write: 10.00 }
+    # Not used directly. If Claude's safety filter declines a request, the API may answer
+    # with one of these instead, and the cost must still be counted correctly.
+    claude-opus-5:     { input: 5.00, output: 25.00, cache_read: 0.50, cache_write: 6.25 }
+    claude-opus-4-8:   { input: 5.00, output: 25.00, cache_read: 0.50, cache_write: 6.25 }
+
+# Real-time prices: the free Alpaca plan allows IEX only ("scan wide, stream narrow").
+trading:
+  live_feed: iex
+
+telegram:
+  enabled: false   # the hub sends every system's messages
+
+# ---------------------------------------------------------------------------- system D
+desk:
+  data:
+    start: 2016-01-04          # the first trading day of the history
+    end: null                  # null: up to the latest finished day
+    max_gb: 30                 # the store stops (and alerts) before growing past this
+    requests_per_minute: 150   # the free plan allows 200; D has its own login
+    symbol_asof: "-"           # "-": delisted and renamed tickers keep their own prices
+    open_minutes: 15           # the first 15 minutes of every day, every scanned stock
+    premarket_gap: 0.01        # pre-market bars for stocks opening 1%+ from the last close
+    in_play_top_n: 50          # whole minute days for the top 50 stocks in play each day
+    rvol_days: 14              # relative volume: vs the same minutes of the 14 days before
+    fixed: [SPY, QQQ, IWM, DIA, GLD, VIXY, SMH, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
+    crypto: [BTC/USD]
+    nightly_time: "20:30"      # New York: after the late session and the free plan's delay
+    nightly_minutes: 120       # backfill time per night (the first full download takes a few nights)
+    sample_days: 6             # days measured by `papertrader d data estimate`
+    chunk_symbols: 200         # symbols per request
+  universe:
+    min_price: 5               # yesterday's close as it traded
+    min_dollar_volume: 20000000   # 20-day average, to trade
+    scan_dollar_volume: 5000000   # relaxed, to find stocks in play
+    adv_days: 20
+    exchanges: [NYSE, NASDAQ, ARCA, AMEX, BATS]
+    kinds: [stock]             # the fixed list above is always included
+  costs:
+    # Half the bid-ask spread by liquidity: [20-day average dollar volume at least, bps].
+    spread_tiers: [[500000000, 1.0], [100000000, 2.0], [20000000, 4.0], [5000000, 8.0], [0, 15.0]]
+    slippage_share: 0.5        # extra slippage beyond the quote, x half-spread
+    stop_slippage_share: 1.0   # stop exits slip more
+    open_multipliers: [[5, 3.0], [15, 2.0], [30, 1.5]]   # [minutes after the open, multiplier]
+    close_multiplier: 1.5      # the last 5 minutes
+    sec_fee_per_million: 20.60 # on sells (SEC rate from 4 Apr 2026; check each year)
+    finra_taf_per_share: 0.000166
+    finra_taf_max: 8.30
+    crypto_taker: 0.0025       # Alpaca's lowest volume tier
+    crypto_maker: 0.0015
+    crypto_half_spread_bps: 1.5
+  avanza:                      # copying by hand in an ISK (check Avanza's current price list)
+    capital_sek: 10500
+    sek_per_usd: 10.5
+    courtage: 0.0025           # per side, Mini class, US stocks
+    courtage_min_usd: 1.0
+    fx_fee: 0.0025             # each currency exchange
+    max_cost_r: 0.25           # worth copying only if costs are at most a quarter of the risk
+    max_position: 0.50

@@ -11,7 +11,7 @@ fails loudly with a readable message instead of misbehaving later.
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import date, datetime, time
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -714,6 +714,121 @@ class PortfolioConfig(_Strict):
         return {f.ticker: f for f in self.funds}
 
 
+# --------------------------------------------------------------------------- system D
+
+# Full minute days every day for these: the market, gold, a volatility proxy, the sectors.
+DESK_FIXED: tuple[str, ...] = (
+    "SPY", "QQQ", "IWM", "DIA", "GLD", "VIXY", "SMH",
+    "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY",
+)  # fmt: skip
+
+
+class DeskData(_Strict):
+    """System D's market history: Parquet files under D_STORE (papertrader.d.store)."""
+
+    start: date = date(2016, 1, 4)  # the first trading day of the history
+    end: date | None = None  # None: up to the latest finished day
+    max_gb: float = Field(
+        default=30.0, gt=0
+    )  # the store stops (and alerts) before growing past this
+    requests_per_minute: int = Field(default=150, ge=10, le=10_000)  # the free plan allows 200
+    # "-": Alpaca's ticker mapping is off, so delisted and renamed tickers keep their own
+    # prices (point-in-time). Empty: old tickers are mapped to today's.
+    symbol_asof: str = "-"
+    open_minutes: int = Field(default=15, ge=5, le=60)  # every scanned stock, every day
+    premarket_gap: Fraction = (
+        0.01  # pre-market bars for stocks opening this far from the last close
+    )
+    in_play_top_n: int = Field(default=50, ge=1, le=500)  # full minute days for this many a day
+    rvol_days: int = Field(default=14, ge=5, le=60)  # relative volume: vs this many days before
+    fixed: tuple[str, ...] = DESK_FIXED
+    crypto: tuple[str, ...] = ("BTC/USD",)
+    nightly_time: time = time(20, 30)  # New York: after the late session and the free plan's delay
+    nightly_minutes: int = Field(default=120, ge=5, le=720)  # backfill time per night
+    sample_days: int = Field(default=6, ge=2, le=40)  # days measured for the disk estimate
+    chunk_symbols: int = Field(default=200, ge=1, le=2000)  # symbols per request
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        if self.end is not None and self.end <= self.start:
+            raise ValueError("desk.data.end must be after desk.data.start")
+        return self
+
+
+class DeskUniverse(_Strict):
+    """Which stocks D looks at on a day, from the days before it only (point-in-time)."""
+
+    min_price: float = Field(default=5.0, ge=0)  # yesterday's close, as it traded (not adjusted)
+    min_dollar_volume: float = Field(default=20e6, ge=0)  # 20-day average, to trade
+    scan_dollar_volume: float = Field(default=5e6, ge=0)  # relaxed, to find stocks in play
+    adv_days: int = Field(default=20, ge=2, le=120)
+    exchanges: tuple[str, ...] = ("NYSE", "NASDAQ", "ARCA", "AMEX", "BATS")  # never OTC
+    kinds: tuple[str, ...] = ("stock",)  # stock | etf (the fixed list above is always kept)
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        if self.scan_dollar_volume > self.min_dollar_volume:
+            raise ValueError("desk.universe.scan_dollar_volume must not exceed min_dollar_volume")
+        if not set(self.kinds) <= {"stock", "etf"}:
+            raise ValueError("desk.universe.kinds may only contain 'stock' and 'etf'")
+        return self
+
+
+class DeskCosts(_Strict):
+    """Honest trading costs for backtests, and the realism haircut on paper results.
+
+    Paper fills on Alpaca happen at the quote with no market impact, so on paper only
+    the extra slippage is missing; a backtest on minute bars pays all of it.
+    """
+
+    # Half the bid-ask spread by liquidity: (20-day average dollar volume at least, bps).
+    spread_tiers: tuple[tuple[float, float], ...] = (
+        (500e6, 1.0), (100e6, 2.0), (20e6, 4.0), (5e6, 8.0), (0.0, 15.0),
+    )  # fmt: skip
+    slippage_share: float = Field(default=0.5, ge=0)  # extra beyond the quote, x half-spread
+    stop_slippage_share: float = Field(default=1.0, ge=0)  # stop exits slip more
+    # (minutes after the open, multiplier): spreads are widest in the first minutes.
+    open_multipliers: tuple[tuple[int, float], ...] = ((5, 3.0), (15, 2.0), (30, 1.5))
+    close_multiplier: float = Field(default=1.5, ge=1)  # the last 5 minutes
+    sec_fee_per_million: float = Field(default=20.60, ge=0)  # on sells (SEC rate from 4 Apr 2026)
+    finra_taf_per_share: float = Field(default=0.000166, ge=0)  # on sells
+    finra_taf_max: float = Field(default=8.30, ge=0)
+    crypto_taker: Fraction = 0.0025  # Alpaca's lowest volume tier
+    crypto_maker: Fraction = 0.0015
+    crypto_half_spread_bps: float = Field(default=1.5, ge=0)
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        floors = [floor for floor, _ in self.spread_tiers]
+        if not floors or floors != sorted(floors, reverse=True) or floors[-1] != 0:
+            raise ValueError("desk.costs.spread_tiers must go from the most liquid down to 0")
+        minutes = [m for m, _ in self.open_multipliers]
+        if minutes != sorted(minutes):
+            raise ValueError("desk.costs.open_multipliers must be in order of minutes")
+        return self
+
+
+class DeskAvanza(_Strict):
+    """Copying D's trades by hand on Avanza (US stocks in an ISK; check the price list)."""
+
+    capital_sek: float = Field(default=10_500, gt=0)
+    sek_per_usd: float = Field(default=10.5, gt=0)  # approximate; update now and then
+    courtage: Fraction = 0.0025  # per side, the Mini class for US stocks
+    courtage_min_usd: float = Field(default=1.0, ge=0)
+    fx_fee: Fraction = 0.0025  # per currency exchange: once to buy, once to sell
+    max_cost_r: Fraction = 0.25  # a trade is worth copying only if costs are at most this x risk
+    max_position: Fraction = 0.50  # of the capital
+
+
+class DeskConfig(_Strict):
+    """System D, "The Desk" (docs/D_RESEARCH.md). Phase D1: its data plant and cost models."""
+
+    data: DeskData = DeskData()
+    universe: DeskUniverse = DeskUniverse()
+    costs: DeskCosts = DeskCosts()
+    avanza: DeskAvanza = DeskAvanza()
+
+
 class ExperimentConfig(_Strict):
     """X3. How the three-way experiment is measured (docs/PREREGISTRATION.md)."""
 
@@ -773,6 +888,7 @@ class AppConfig(_Strict):
     decision: DecisionConfig = DecisionConfig()  # system B only
     experiment: ExperimentConfig = ExperimentConfig()  # the hub and the comparison
     portfolio: PortfolioConfig = PortfolioConfig()  # system C only
+    desk: DeskConfig = DeskConfig()  # system D only
     web: WebConfig = WebConfig()  # the web app (X5)
 
     def models_in_use(self) -> set[str]:
@@ -817,12 +933,15 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     alpaca_api_key: SecretStr | None = None
     alpaca_secret_key: SecretStr | None = None
-    # The experiment: which system this process runs, and the paper accounts of B and C.
-    system: Literal["A", "B", "C"] = "A"
+    # Which system this process runs, and the paper accounts of B, C and D (D's is on a
+    # second Alpaca login: about 3 paper accounts per login, and A, B, C use them).
+    system: Literal["A", "B", "C", "D"] = "A"
     alpaca_b_api_key: SecretStr | None = None
     alpaca_b_secret_key: SecretStr | None = None
     alpaca_c_api_key: SecretStr | None = None
     alpaca_c_secret_key: SecretStr | None = None
+    alpaca_d_api_key: SecretStr | None = None
+    alpaca_d_secret_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
     finnhub_api_key: SecretStr | None = None
@@ -836,6 +955,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///data/papertrader.db"
     papertrader_config: Path = Path("config.yaml")
     data_dir: Path = Path("data")
+    d_store: Path = Path("data/d")  # system D's Parquet history (Docker: D_DATA_DIR on the PC)
     reports_dir: Path = Path("reports")
     backups_dir: Path | None = None  # where the backup service writes (read-only to the app)
     log_level: str = "INFO"
@@ -856,6 +976,8 @@ class Settings(BaseSettings):
             return self.alpaca_b_api_key, self.alpaca_b_secret_key
         if name == "C":
             return self.alpaca_c_api_key, self.alpaca_c_secret_key
+        if name == "D":
+            return self.alpaca_d_api_key, self.alpaca_d_secret_key
         return self.alpaca_api_key, self.alpaca_secret_key
 
     def secret_status(self) -> dict[str, bool]:
@@ -868,6 +990,8 @@ class Settings(BaseSettings):
             "alpaca_b_secret_key",
             "alpaca_c_api_key",
             "alpaca_c_secret_key",
+            "alpaca_d_api_key",
+            "alpaca_d_secret_key",
             "telegram_bot_token",
             "telegram_chat_id",
             "finnhub_api_key",

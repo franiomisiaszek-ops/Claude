@@ -38,6 +38,10 @@ experiment_app = typer.Typer(
 app.add_typer(experiment_app, name="experiment")
 web_app = typer.Typer(no_args_is_help=True, help="The iPhone web app: run it, set its password.")
 app.add_typer(web_app, name="web")
+d_app = typer.Typer(no_args_is_help=True, help="System D, the day-trading desk (paper trading).")
+app.add_typer(d_app, name="d")
+d_data_app = typer.Typer(no_args_is_help=True, help="System D's market history (Parquet files).")
+d_app.add_typer(d_data_app, name="data")
 
 
 @app.callback()
@@ -1580,6 +1584,131 @@ def portfolio() -> None:
     if record["trades"]:
         typer.echo(f"Daily chart trades (shadow): {record['trades']} done, {record['wins']} won, "
                    f"average {record['average']:+.2%} after costs")  # fmt: skip
+
+
+# --------------------------------------------------------------------------- system D
+
+
+def _system_d() -> Any:
+    from papertrader.runtime import bootstrap
+
+    try:
+        return bootstrap(migrate=True, log_format="console", system="D")
+    except (ConfigError, LiveTradingForbiddenError) as exc:
+        raise _fail(str(exc)) from exc
+
+
+def _d_source(runtime: Any) -> Any:
+    from papertrader.d.history import make_source
+
+    source = make_source(runtime.settings, runtime.config.desk)
+    if source is None:
+        raise _fail("System D needs its own Alpaca paper keys first: add ALPACA_D_API_KEY and "
+                    "ALPACA_D_SECRET_KEY to .env (docs/WINDOWS.md, section System D), then restart app-d.")  # fmt: skip
+    return source
+
+
+@d_data_app.command("estimate")
+def d_data_estimate() -> None:
+    """Measure a few sample days, then say how big the whole history gets and how long it takes."""
+    from papertrader.d.estimate import estimate, save
+    from papertrader.d.history import SourceError
+    from papertrader.db.types import utcnow
+
+    runtime = _system_d()
+    source = _d_source(runtime)
+    desk = runtime.config.desk
+    folder = runtime.settings.d_store
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        result = estimate(desk, source, now=utcnow, echo=typer.echo, folder=folder)
+    except SourceError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo("")
+    for line in result.lines(desk.data.max_gb):
+        typer.echo(line)
+    typer.echo(f"\n(Saved to {save(result, folder, utcnow())}; {source.requests} requests used.)")
+
+
+@d_data_app.command("download")
+def d_data_download(
+    minutes: Annotated[
+        float, typer.Option(help="Stop after this many minutes (0: until the history is complete).")
+    ] = 0,
+) -> None:
+    """Download what is missing (resumable; the nightly job does the same, time-limited)."""
+    from papertrader.d.history import SourceError, run_download
+    from papertrader.d.store import StoreBusyError, StoreFullError
+    from papertrader.db.types import utcnow
+
+    runtime = _system_d()
+    source = _d_source(runtime)
+    try:
+        progress = run_download(runtime.settings, runtime.config.desk, runtime.session_factory, now=utcnow,
+                                minutes=minutes or None, echo=typer.echo, source=source)  # fmt: skip
+    except (StoreBusyError, StoreFullError, SourceError) as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(progress.summary())
+
+
+@d_data_app.command("status")
+def d_data_status() -> None:
+    """What the history covers: files, days, size, and survivorship."""
+    from papertrader.d.estimate import load
+    from papertrader.d.report import coverage
+    from papertrader.d.store import Store
+
+    runtime = _system_d()
+    desk = runtime.config.desk
+    store = Store(runtime.settings.d_store)
+    for line in coverage(store, runtime.session_factory, desk.data.max_gb).lines():
+        typer.echo(line)
+    saved = load(runtime.settings.d_store)
+    if saved:
+        typer.echo(f"\nLast estimate ({saved['made_at'][:10]}): {saved['total_gb']:.1f} GB, "
+                   f"about {saved['hours']:.1f} hours of downloading.")  # fmt: skip
+    if not all(runtime.settings.alpaca_keys("D")):
+        typer.secho("System D's Alpaca keys are not in .env yet (ALPACA_D_API_KEY, ALPACA_D_SECRET_KEY).",
+                    fg=typer.colors.YELLOW)  # fmt: skip
+
+
+@d_app.command("costs")
+def d_costs(
+    position_sek: Annotated[float, typer.Option(help="Avanza position size in SEK.")] = 5200.0,
+    stop: Annotated[
+        float, typer.Option(help="Stop distance below the entry, e.g. 0.039 for 3.9%.")
+    ] = 0.039,
+) -> None:
+    """What trades cost: a backtest, the realism haircut on paper fills, and copying on Avanza."""
+    from papertrader.config import get_config
+    from papertrader.d.costs import avanza_round_trip, stock_round_trip, worth_copying
+
+    desk = get_config().desk
+    typer.echo("A $10,000 long, bought and sold the same day (round trip):")
+    typer.echo(f"{'liquidity (avg $ a day)':<26}{'buy at':>8}{'cost':>9}{'bps':>7}{'haircut':>10}")
+    for adv, label in (
+        (1e9, "$1 billion"),
+        (100e6, "$100 million"),
+        (20e6, "$20 million"),
+        (5e6, "$5 million"),
+    ):
+        for minute, when in ((1, "09:31"), (60, "10:30")):
+            buy, sell = stock_round_trip(50.0, 50.0, 200, adv, minute, 240, desk.costs)
+            total = buy.total + sell.total
+            typer.echo(f"{label:<26}{when:>8}{'$' + format(total, ',.2f'):>9}{total / 100:>7.1f}"
+                       f"{'$' + format(buy.haircut + sell.haircut, ',.2f'):>10}")  # fmt: skip
+    cost = avanza_round_trip(position_sek, stop, desk.avanza)
+    typer.echo(
+        f"\nAvanza, {position_sek:,.0f} SEK with the stop {stop:.1%} below (risk {cost.risk_sek:,.0f} SEK):"
+    )
+    typer.echo(f"  courtage {cost.courtage_sek:,.0f} SEK + currency exchange {cost.fx_sek:,.0f} SEK "
+               f"= {cost.total_sek:,.0f} SEK = {cost.cost_r:.2f}R")  # fmt: skip
+    verdict = (
+        "worth copying"
+        if worth_copying(position_sek, stop, desk.avanza)
+        else "too expensive to copy"
+    )
+    typer.echo(f"  -> {verdict} (the limit is {desk.avanza.max_cost_r:.2f}R)")
 
 
 # --------------------------------------------------------------------------- the web app (X5)

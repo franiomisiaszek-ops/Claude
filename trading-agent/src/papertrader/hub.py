@@ -45,7 +45,7 @@ from papertrader.notify.warnings import (
     keyboard,
     tap,
 )
-from papertrader.systems import SYSTEMS, SystemName, tag
+from papertrader.systems import SHOWN, SYSTEMS, SystemName, tag
 
 log = logging.getLogger(__name__)
 
@@ -84,14 +84,16 @@ def open_views(
     skip: Collection[str] = (),
     *,
     read_only: bool = False,
+    systems: Collection[SystemName] = SHOWN,
 ) -> dict[SystemName, SystemView]:
-    """All systems whose tables exist. B and C are left out until they are provisioned.
+    """The systems whose tables exist. B, C and D are left out until they are provisioned.
 
-    `read_only=True` (the web app's pages): the database refuses every write.
+    `systems`: by default the ones the hub's commands and the web app show (D joins them
+    in phase D6). `read_only=True` (the web app's pages): the database refuses every write.
     """
     views: dict[SystemName, SystemView] = {}
     for name in SYSTEMS:
-        if name in skip:
+        if name in skip or name not in systems:
             continue
         engine = make_system_engine(settings.database_url, name, read_only=read_only)
         try:

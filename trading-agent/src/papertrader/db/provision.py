@@ -1,7 +1,7 @@
-"""Create and check the own tables of systems B and C.
+"""Create and check the own tables of systems B, C and D.
 
-A's tables are created by the Alembic migrations, as always. B's and C's copies of the
-system tables are created here from the same table definitions, in their own schema
+A's tables are created by the Alembic migrations, as always. B's, C's and D's copies
+of the system tables are created here from the same table definitions, in their own schema
 (PostgreSQL) or file (SQLite). The freeze rule (see papertrader.systems) means these
 definitions no longer change for existing tables, so creating missing tables is all
 that is ever needed.
@@ -23,7 +23,7 @@ class SchemaNotReadyError(ConfigError):
 
 def extra_tables(system: SystemName) -> list[Table]:
     """Tables only this system has (outside the shared definitions, see b/models.py)."""
-    from papertrader.notify.warnings import WarnBase  # X6: the order warnings, B and C
+    from papertrader.notify.warnings import WarnBase  # X6: the order warnings, B, C and D
 
     if system == "B":
         from papertrader.b.models import BBase
@@ -33,6 +33,10 @@ def extra_tables(system: SystemName) -> list[Table]:
         from papertrader.c.models import CBase
 
         return [*CBase.metadata.sorted_tables, *WarnBase.metadata.sorted_tables]
+    if system == "D":
+        from papertrader.d.models import DBase
+
+        return [*DBase.metadata.sorted_tables, *WarnBase.metadata.sorted_tables]
     return []
 
 

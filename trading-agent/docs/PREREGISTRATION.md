@@ -98,6 +98,13 @@ scored at 5 days against A's decision on the same idea. A switch whose removed i
 would have made money, or whose added ideas lost money, over at least 20 changed ideas,
 is recommended off. Agents are handled by switch 4 (pruning).
 
+## System D (separate)
+
+System D, the day-trading desk ([D_RESEARCH.md](D_RESEARCH.md)), is not part of this test
+and does not change A, B or C. Its own rules (the data split, the gates a setup must pass,
+the "proven" badge, demotion, and its verdict after 63 trading days) are written here
+before D places its first paper order (phase D8). Until then it only collects data.
+
 ## Never done
 
 * Changing these rules after the start without writing it below.

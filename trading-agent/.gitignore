@@ -23,3 +23,6 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+
+# System D market history (default folder; D_DATA_DIR in .env moves it)
+d-data/

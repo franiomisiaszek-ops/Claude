@@ -8,16 +8,19 @@
 #              config/a.yaml. Never rebuilt during the experiment. Loads the shared market data.
 #   app-b      System B: A's research plus a better decision layer, with config/b.yaml.
 #   app-c      System C: the weekly ETF trend portfolio (gold, bonds, stock funds), with config/c.yaml.
+#   app-d      System D: the AI day-trading desk, with config/d.yaml, on its own Alpaca login.
+#              Not part of the experiment. Phase D1: it downloads its market history (Parquet
+#              files) into D_DATA_DIR from .env, e.g. a folder on the E: drive.
 #   hub        The one Telegram bot for all systems: sends their messages tagged [A] [B] [C]
 #              and answers commands (/pnl B). Uses config.yaml.
-#   db         PostgreSQL. Not reachable from outside Docker. A, B and C each have their own
-#              tables in it (schemas public, sys_b, sys_c); the market data is shared.
+#   db         PostgreSQL. Not reachable from outside Docker. A, B, C and D each have their own
+#              tables in it (schemas public, sys_b, sys_c, sys_d); the market data is shared.
 #   web        The iPhone web app (docs/WEBAPP.md): A, B and C, login required. Listens on this
 #              computer only (http://localhost:8501); Tailscale brings it to the iPhone over HTTPS.
 #              Holds no API keys: only the database address.
 #   backup     One database + model backup a day into the "backups" folder
 #              (or BACKUP_DIR from .env, e.g. a OneDrive folder). See docs/WINDOWS.md.
-# All trading is PAPER trading on three separate Alpaca paper accounts.
+# All trading is PAPER trading on separate Alpaca paper accounts.
 
 name: papertrader
 
@@ -113,6 +116,23 @@ services:
       <<: *env
       SYSTEM: "C"
       PAPERTRADER_CONFIG: /app/config/c.yaml
+    command: ["papertrader", "run"]
+    healthcheck: *health
+
+  app-d:   # system D (phase D1: its data plant)
+    <<: *app
+    environment:
+      <<: *env
+      SYSTEM: "D"
+      PAPERTRADER_CONFIG: /app/config/d.yaml
+      D_STORE: /app/d-data
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./config:/app/config:ro
+      - appdata:/app/data
+      - ./reports:/app/reports
+      - ${BACKUP_DIR:-./backups}:/app/backups:ro
+      - ${D_DATA_DIR:-./d-data}:/app/d-data   # D's market history: put it on a roomy disk
     command: ["papertrader", "run"]
     healthcheck: *health
 

@@ -279,7 +279,9 @@ docker compose up -d --build
 ```
 
 During the experiment, do not go back to a version from before 20 Nov 2026 this way:
-the old `docker-compose.yml` knows nothing about B, C and the hub.
+the old `docker-compose.yml` knows nothing about B, C and the hub. (Going back to a
+version from before system D leaves its `app-d` container running the old image: stop
+it with `docker compose stop app-d`.)
 If `docker compose logs app` showed "migrating" during the update, also restore the
 backup from step 1 (section 6). Later, to return to the newest version:
 `git checkout claude/intelligent-lamport-g6gwc7`, then `git pull` and step 3.
@@ -313,3 +315,60 @@ To see everything the app logged recently: `docker compose logs app --since 2h`.
   Desktop may stop supporting it in a future release. The system keeps working on the
   installed version; keep Windows Defender on, and plan a move to Windows 11 or a small
   Linux server for a long run.
+
+## 10. System D, the day-trading desk (phase D1: its data)
+
+System D is built in phases ([D_RESEARCH.md](D_RESEARCH.md)). In phase D1 it only
+downloads its market history; it does not trade yet and is not part of the experiment.
+
+**1. A second Alpaca login (once, about 10 minutes).** One Alpaca login has about three
+paper accounts, and A, B and C use them. D gets its own:
+
+1. Sign up at <https://app.alpaca.markets> with a **different email** (a second Gmail
+   address works).
+2. Switch to **Paper trading**, set its balance to **$25,000** if it asks, and create
+   **API keys** (they start with `PK`).
+3. Add them to `.env` on the PC (Notepad), with the folder for D's history on the E: drive:
+
+   ```
+   ALPACA_D_API_KEY=PK...
+   ALPACA_D_SECRET_KEY=...
+   D_DATA_DIR=E:/papertrader/d-data
+   ```
+
+   Create that folder first (File Explorer: `E:\papertrader\d-data`).
+
+**2. Start it** with the usual update, from the PC or from Termius:
+
+```bash
+schtasks /run /tn pt-update
+```
+
+This builds the new version and starts the new `app-d` container next to the others.
+
+**3. See how big the history gets (a few minutes):**
+
+```bash
+docker compose exec app-d papertrader d data estimate
+```
+
+It downloads six sample days into a temporary folder, weighs them, and prints the size
+and the download time. Send me a photo of the result.
+
+**4. Download it.** It happens by itself: every trading night at 02:30 your time,
+`d_data` downloads for up to two hours, newest days first, so the full history arrives
+over a few nights. To do it all at once instead (several hours; the PC must stay on):
+
+```bash
+docker compose exec -d app-d papertrader d data download
+```
+
+(`-d` keeps it running after you close Termius.) Check progress any time:
+
+```bash
+docker compose exec app-d papertrader d data status
+```
+
+If a download stops (PC off, network gone), the next one continues where it stopped;
+nothing is fetched twice. D's history is not in the nightly backup: it can always be
+downloaded again.

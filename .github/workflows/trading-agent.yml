@@ -75,6 +75,7 @@ jobs:
           docker compose exec -T app papertrader check
           docker compose exec -T app-b papertrader check
           docker compose exec -T app-c papertrader check
+          docker compose exec -T app-d papertrader check
       - name: The web app answers, but shows nothing without a login
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8501/healthz)" = 200
@@ -85,12 +86,13 @@ jobs:
           docker compose exec -T backup sh /scripts/backup.sh now
           dump=$(docker compose exec -T backup sh -c 'ls -1 /backups/papertrader-*.dump | tail -n 1' | tr -d '\r')
           echo "restoring $dump"
-          docker compose stop app app-b app-c hub web
+          docker compose stop app app-b app-c app-d hub web
           docker compose exec -T backup sh /scripts/restore.sh "$dump" --yes
-          docker compose start app app-b app-c hub web
+          docker compose start app app-b app-c app-d hub web
           docker compose exec -T app papertrader check
           docker compose exec -T app-b papertrader check
           docker compose exec -T app-c papertrader check
+          docker compose exec -T app-d papertrader check
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color

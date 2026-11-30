@@ -91,17 +91,19 @@ SPECS: tuple[JobSpec, ...] = (
     JobSpec("c_plan", "system C: signals, the review and the weekly plan", lambda c: c.portfolio.plan_time,
             weekday=lambda c: c.portfolio.plan_day),
     JobSpec("fable_shadow", "system B's Fable test: some agents again on Claude Fable, never traded", lambda c: c.schedule.b_fable),
+    JobSpec("d_data", "system D: update and backfill its market history", lambda c: c.desk.data.nightly_time),
     JobSpec("reconcile_eod", "cancel unfilled orders, end-of-day summary", lambda c: c.schedule.reconcile_eod),
     JobSpec("resolve_outcomes", "score agent calls whose horizon has ended", lambda c: c.schedule.resolve_outcomes),
     JobSpec("weekly", "agent weights, retrain the model, lessons, weekly summary", lambda c: c.schedule.weekly_time, weekly=True),
 )  # fmt: skip
 BY_NAME = {spec.name: spec for spec in SPECS}
 
-# B reuses A's research and does not load market data; C gets its own jobs in Phase X4.
+# B reuses A's research and does not load market data; C and D have jobs of their own.
 B_ONLY = ("postmortems", "b_signals", "intraday", "fable_shadow", "warn_orders")
 C_ONLY = ("c_watch", "c_warn", "c_rebalance", "c_data", "c_sleeve", "c_plan")
+D_ONLY = ("d_data",)
 SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
-    "A": tuple(spec.name for spec in SPECS if spec.name not in B_ONLY + C_ONLY),
+    "A": tuple(spec.name for spec in SPECS if spec.name not in B_ONLY + C_ONLY + D_ONLY),
     "B": (
         "postmortems",
         "b_signals",
@@ -126,6 +128,8 @@ SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
         "c_sleeve",
         "c_plan",
     ),
+    # Phase D1: only its data plant. Trading jobs come with phase D5.
+    "D": D_ONLY,
 }
 
 
@@ -745,6 +749,30 @@ class Jobs:
 
         live = self._live()
         return None if live is None else score_plans(self.sessions, self.config, live, self.now())
+
+    # ------------------------------------------------------------------ system D
+
+    def job_d_data(self) -> dict[str, Any]:
+        """Phase D1: bring D's Parquet history up to date, then backfill (time-limited)."""
+        from papertrader.d.history import SourceError, run_download
+        from papertrader.d.store import StoreBusyError, StoreFullError
+
+        key, secret = self.runtime.settings.alpaca_keys("D")
+        if not (key and secret):
+            raise JobSkipped(
+                "system D's Alpaca keys (ALPACA_D_API_KEY, ALPACA_D_SECRET_KEY) are not in .env yet"
+            )
+        desk = self.config.desk
+        try:
+            progress = run_download(self.runtime.settings, desk, self.sessions, now=self.now,
+                                    minutes=desk.data.nightly_minutes)  # fmt: skip
+        except StoreBusyError as exc:
+            raise JobSkipped(str(exc)) from exc
+        except (StoreFullError, SourceError) as exc:
+            raise JobFailed(str(exc)) from exc
+        return {"files": progress.parts, "rows": progress.rows, "mb": round(progress.bytes / 1e6, 1),
+                "failed": progress.failed[:10], "stopped": progress.stopped,
+                "remaining": progress.remaining, "summary": progress.summary()}  # fmt: skip
 
     # ------------------------------------------------------------------ system C
 

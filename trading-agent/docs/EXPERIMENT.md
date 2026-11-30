@@ -14,6 +14,10 @@ cheapest one that actually wins. If none of them beats SPY, the honest answer is
 There is still no live-trading code anywhere. Every system refuses to start unless it
 points at the paper endpoint, and they refuse to start if two systems share a key.
 
+A fourth system, **D** (the day-trading desk, [D_RESEARCH.md](D_RESEARCH.md)), is built
+next to them but is **not part of this experiment**: it has its own account (on a second
+Alpaca login), its own tables and its own pre-registration, and it never changes A, B or C.
+
 ## Build status
 
 | Phase | What | Status |
