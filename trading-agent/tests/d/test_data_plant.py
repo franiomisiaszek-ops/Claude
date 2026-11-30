@@ -60,6 +60,16 @@ def test_files_are_written_whole_and_counted(store: Store) -> None:
     assert back["ts"][0] == datetime(2024, 2, 7, 9, 30, tzinfo=NY)  # stored in UTC, the same moment
 
 
+def test_whole_dollar_prices_mixed_with_cents() -> None:
+    # Alpaca's JSON writes 26 for 26.0: the first bar must not decide the column's type.
+    rows = [{"symbol": "AAA", "t": "2016-02-17T05:00:00Z", "o": 26, "h": 27, "l": 25, "c": 26, "v": 1000,
+             "n": 5, "vw": 26},
+            {"symbol": "AAA", "t": "2016-02-18T05:00:00Z", "o": 26.1, "h": 26.9, "l": 25.5, "c": 26.45,
+             "v": 1200.5, "n": 7, "vw": 26.2}]  # fmt: skip
+    frame = bars_frame(rows)
+    assert frame["close"].to_list() == [26.0, 26.45] and frame["volume"].dtype == pl.Float64
+
+
 def test_the_store_stops_at_its_size_limit(tmp_path: Path) -> None:
     small = Store(tmp_path, max_gb=1e-9)
     small.write("meta", "x", pl.DataFrame({"a": [1]}))  # the first file fits (the store was empty)

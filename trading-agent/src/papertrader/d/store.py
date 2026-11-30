@@ -177,20 +177,26 @@ def bars_frame(rows: Sequence[dict[str, Any]]) -> pl.DataFrame:
     """Alpaca's raw minute bars (with a `symbol` added) as a typed frame."""
     if not rows:
         return pl.DataFrame(schema=BAR_SCHEMA)
+
+    def number(value: Any) -> float | None:  # Alpaca writes 26 for 26.0, then 26.45
+        return None if value is None else float(value)
+
     frame = pl.DataFrame(
         {
             "symbol": [r["symbol"] for r in rows],
             "ts": [r["t"] for r in rows],
-            "open": [r["o"] for r in rows],
-            "high": [r["h"] for r in rows],
-            "low": [r["l"] for r in rows],
-            "close": [r["c"] for r in rows],
-            "volume": [r.get("v") for r in rows],
-            "trades": [r.get("n") for r in rows],
-            "vwap": [r.get("vw") for r in rows],
+            "open": [number(r["o"]) for r in rows],
+            "high": [number(r["h"]) for r in rows],
+            "low": [number(r["l"]) for r in rows],
+            "close": [number(r["c"]) for r in rows],
+            "volume": [number(r.get("v")) for r in rows],
+            "trades": [None if r.get("n") is None else int(r["n"]) for r in rows],
+            "vwap": [number(r.get("vw")) for r in rows],
         },
-        schema_overrides={"ts": pl.String},
-    )
+        schema={"symbol": pl.String, "ts": pl.String, "open": pl.Float64, "high": pl.Float64,
+                "low": pl.Float64, "close": pl.Float64, "volume": pl.Float64, "trades": pl.Int64,
+                "vwap": pl.Float64},
+    )  # fmt: skip
     return frame.with_columns(
         pl.col("ts").str.to_datetime(time_zone="UTC", time_unit="us"),
         pl.col("open", "high", "low", "close", "volume", "vwap").cast(pl.Float64),
