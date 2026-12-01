@@ -157,7 +157,7 @@ def stock_signals(f: pl.DataFrame, setups: Collection[str] = STOCK_SETUPS) -> pl
 
     if "gap_fade" in setups:  # 3. a gap without news fades toward yesterday's close
         half = pl.col("day_open") - 0.5 * (pl.col("day_open") - pl.col("prev_close"))
-        window = between(15, 90) & ~pl.col("news_pre")
+        window = between(15, 90) & pl.col("news_known") & ~pl.col("news_pre")
         out += [
             _emit(f, window & (pl.col("gap") >= 0.03) & (c < pl.col("or15_low")) & (c < vwap),
                   "gap_fade", -1, stop=pl.col("or15_high") + 0.01, target=half, end_m=NOON),
@@ -222,7 +222,9 @@ def stock_signals(f: pl.DataFrame, setups: Collection[str] = STOCK_SETUPS) -> pl
         out.append(_emit(f, when, "rs_leader", 1, stop=vwap - 0.1 * atr, target_r=2.0))
 
     if "snap_back" in setups:  # 9. overstretched without news: back toward VWAP
-        window = (between(30, 150) | between(*AFTERNOON)) & ~pl.col("news_seen")
+        window = (
+            (between(30, 150) | between(*AFTERNOON)) & pl.col("news_known") & ~pl.col("news_seen")
+        )
         stretch = (pl.col("prev_bar_close") - vwap) / atr
         out += [
             _emit(f, window & (stretch >= 0.75) & (c < pl.col("open")) & (c < pl.col("prev_bar_low")),

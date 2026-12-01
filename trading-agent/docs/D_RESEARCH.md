@@ -124,6 +124,7 @@ docker compose exec app-d papertrader d data estimate     # measure, then: how b
 docker compose exec app-d papertrader d data download     # everything now (resumable)
 docker compose exec app-d papertrader d data status       # what is there, survivorship
 docker compose exec app-d papertrader d costs             # what trades cost
+docker compose exec app-d papertrader d data filings      # D2: SEC filings, the news of 2016-2024
 docker compose exec app-d papertrader d backtest          # D2: every setup over 2016-2024
 ```
 
@@ -179,9 +180,14 @@ published (`orb5_paper`), run again, and only then decide on phase D3.
 
 - Survivorship: the symbol list grows from about 5,100 (2016) to 11,400 (2024), so the
   early years still miss some delisted stocks (D1's status). Compare the years.
-- Headlines: the news setups (gap-and-go, gap fade, snap-back, earnings drift) need the
-  day's headlines. The nightly job downloads them (newest first); days without them skip
-  those setups, and the report says on how many days headlines were there.
+- News: Alpaca's headlines reach back only to spring 2026 on D's login (checked 1 Dec 2026
+  with `papertrader d data news-check`), so for 2016-2024 the news setups (gap-and-go, gap
+  fade, snap-back, earnings drift) read SEC filings instead (`papertrader d data
+  filings`): every company's material filings, stamped to the second, from the SEC's free
+  nightly file. Stocks are matched to companies by ticker, else by name; a stock not
+  matched has unknown news and those setups leave it alone. The report says for what
+  share of the stocks in play the news is known. Filings are not all news (and not all
+  news is filed), so these four setups are tested on a stand-in.
 - Avanza: with courtage and currency exchange about 1% a round trip, a day trade's stop
   must be about 4% away before copying costs 0.25R or less. Most intraday stops are much
   closer, so few day trades are worth copying by hand. The market and gold setups trade

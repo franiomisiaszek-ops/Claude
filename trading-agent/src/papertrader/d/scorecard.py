@@ -151,7 +151,7 @@ def lines(
         f"System D backtest {start} to {end}: develop {r.dev_start.year}-{r.dev_end.year}, check "
         f"{r.validation_year}; {r.holdout_start.year}+ sealed.",
         f"{days.height:,} days, {per_day:.0f} stocks in play a day, "
-        f"headlines on {news:.0%} of days. Results in R after costs.",
+        f"news known (SEC filings) for {news:.0%} of them. Results in R after costs.",
         "",
         f"{'setup':<16}{'n':>6}{'win':>5}{'avgR':>7}{'cost':>6}{'PF':>6}{'+yrs':>6}"
         f"{r.validation_year!s:>7}{'rand':>7}{'late' + str(late):>7}{'worst':>7}{'gate':>6}",

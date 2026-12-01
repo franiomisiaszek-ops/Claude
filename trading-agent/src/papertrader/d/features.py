@@ -9,7 +9,7 @@ short never changes an earlier value (tests/d/test_setups.py).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, date, datetime, time
 from typing import Any
 
@@ -247,8 +247,13 @@ def frame_for_day(
     context: pl.DataFrame,
     news: pl.DataFrame,
     spy: pl.DataFrame,
+    *,
+    known: Collection[str] | None = None,
 ) -> pl.DataFrame:
-    """The in-play stocks' indicators with the day's facts joined: what the setups read."""
+    """The in-play stocks' indicators with the day's facts joined: what the setups read.
+
+    `known`: the stocks whose news is known (None: all of them). For the others "no news"
+    only means "not known", so the setups that need a quiet stock leave them alone."""
     if minutes.is_empty():
         return minutes
     frame = indicators(minutes)
@@ -266,6 +271,9 @@ def frame_for_day(
         pl.col("earnings_pre").fill_null(False),
         (pl.col("first_news").is_not_null() & (pl.col("first_news") <= pl.col("ts"))).alias(
             "news_seen"
+        ),
+        (pl.lit(True) if known is None else pl.col("symbol").is_in(list(known))).alias(
+            "news_known"
         ),
     ).sort(["symbol", "ts"])
 

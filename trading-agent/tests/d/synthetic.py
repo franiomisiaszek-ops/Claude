@@ -17,6 +17,7 @@ import numpy as np
 import polars as pl
 
 from papertrader.config import DeskConfig, DeskData, DeskResearch, DeskUniverse
+from papertrader.d.filings import FILING_SCHEMA, MAP_SCHEMA
 from papertrader.d.store import BAR_SCHEMA, DAILY_SCHEMA, NEWS_SCHEMA, Store
 
 NY = ZoneInfo("America/New_York")
@@ -24,6 +25,7 @@ HOLIDAYS = {date(2023, 12, 25), date(2024, 1, 1), date(2024, 1, 15)}
 HALF_DAY = date(2023, 12, 22)  # pretend: a 13:00 close
 NO_NEWS = date(2024, 1, 9)  # its headlines are "not downloaded yet"
 STOCKS = [f"S{i:02d}" for i in range(12)]
+UNFILED = "S11"  # no SEC company found for it: its news is unknown
 ETFS = ["SPY", "QQQ", "GLD"]
 BASE = {"SPY": 470.0, "QQQ": 400.0, "GLD": 190.0} | {s: 20.0 + 15 * i for i, s in enumerate(STOCKS)}
 
@@ -86,6 +88,7 @@ def build(root: Path, seed: int = 11) -> Store:
     store.write("meta", "symbols", symbols)
     last = dict(BASE)
     daily: list[dict] = []
+    news_by_day: dict[date, list[dict]] = {}
     btc = 42_000.0
     for day in DAYS:
         minutes = 210 if day == HALF_DAY else 390
@@ -136,6 +139,7 @@ def build(root: Path, seed: int = 11) -> Store:
         part = day.isoformat()
         store.write("open", part, _frame(opens_parts))
         store.write("full", part, _frame(full_parts))
+        news_by_day[day] = news_rows
         if day != NO_NEWS:
             store.write("news", part, pl.DataFrame(news_rows, schema=NEWS_SCHEMA))
         steps = rng.normal(0, 0.0008, 1440)
@@ -151,7 +155,39 @@ def build(root: Path, seed: int = 11) -> Store:
         .items()
     ):
         store.write("daily", str(year), rows.drop("y").sort(["symbol", "day"]))
+    write_filings(store, news_by_day)
     return store
+
+
+def cik_of(symbol: str) -> str:
+    return f"{int(symbol[1:]) + 1:010d}"
+
+
+def write_filings(store: Store, news_by_day: dict[date, list[dict]]) -> None:
+    """The same news as SEC filings: earnings as 8-K item 2.02, the rest as 8-K item 8.01;
+    a quarterly report from every company at the start and end, after the close."""
+    filed = [s for s in STOCKS if s != UNFILED]
+    rows = [(cik_of(s), _ny(DAYS[0] - timedelta(days=20), time(16, 30)), "10-Q", "") for s in filed]
+    rows += [(cik_of(s), _ny(DAYS[-1], time(16, 30)), "10-Q", "") for s in filed]
+    for items in news_by_day.values():
+        for row in items:
+            if row["symbol"] in filed:
+                earnings = "earnings" in row["headline"]
+                rows.append(
+                    (
+                        cik_of(row["symbol"]),
+                        row["created_at"],
+                        "8-K",
+                        "2.02,9.01" if earnings else "8.01",
+                    )
+                )
+    filings = pl.DataFrame({"cik": [r[0] for r in rows], "accepted": [r[1] for r in rows],
+                            "form": [r[2] for r in rows], "items": [r[3] for r in rows]}, schema=FILING_SCHEMA)  # fmt: skip
+    first, last = (DAYS[0] - timedelta(days=20)), DAYS[-1]
+    mapping = pl.DataFrame({"symbol": filed, "cik": [cik_of(s) for s in filed], "how": "ticker",
+                            "first": first, "last": last}, schema=MAP_SCHEMA)  # fmt: skip
+    store.write("meta", "sec_filings", filings.sort(["cik", "accepted"]))
+    store.write("meta", "sec_map", mapping)
 
 
 def desk(**research: object) -> DeskConfig:

@@ -17,8 +17,13 @@ Tuning comes in phase D3, on the training years only.
   before), among stocks at $5 or more, ATR $0.50 or more, relative volume 1 or more
   (Zarattini, Barbon, Aziz 2024; SMB Capital's "stocks in play").
 - **VWAP**: the average price of the day, weighted by volume, from 09:30.
-- **News**: a headline about the stock since 16:00 the trading day before (Alpaca /
-  Benzinga). **Earnings news**: a headline about results, EPS, revenue or guidance.
+- **News**: something made public about the company since 16:00 the trading day before.
+  In the backtest (2016-2024): an SEC filing, stamped to the second (8-K, 6-K, 10-Q, 10-K,
+  20-F, 40-F, offerings 424B, takeovers SC TO-T / SC 14D9 / 425, activist stakes SC 13D);
+  live: a headline (Alpaca / Benzinga, which has no older headlines for D's login).
+  **Earnings news**: an 8-K with item 2.02 (results of operations), or a headline about
+  results, EPS, revenue or guidance. A stock whose company is not found at the SEC has
+  **unknown** news: the four news setups leave it alone.
 - **Windows**: trades open 09:30-12:00 and 15:00-16:00. Signals in 12:00-15:00 are only
   scored ("midday", shadow). Everything is closed by 15:58, except the overnight sleeve.
 
@@ -85,7 +90,9 @@ closed two minutes before the close.
 - The stocks in play are chosen at 09:35 among the 50 whose whole day was downloaded
   (the top 50 by relative volume, phase D1), so the backtest's top 20 is the same list
   the live desk would have had.
-- Days whose headlines are not downloaded yet skip the four news setups (2, 3, 9, 11).
+- News in the backtest comes from SEC filings (`papertrader d data filings`, matched to
+  the stocks by ticker or by company name); without them the four news setups (2, 3, 9,
+  11) sit out.
 - Bitcoin: its "yesterday's close" is the last price before midnight New York, its ATR
   comes from its own 24-hour days.
 - Random twins: a random minute of the setup's window (the same rules' minutes), with the

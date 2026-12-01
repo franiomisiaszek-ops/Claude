@@ -48,6 +48,7 @@ from papertrader.d.features import (
     session,
     stocks_in_play,
 )
+from papertrader.d.filings import SecNews
 from papertrader.d.store import Store
 from papertrader.ingest.timeutil import at_new_york
 
@@ -100,7 +101,7 @@ TRADE_SCHEMA: dict[str, Any] = {
 DAY_SCHEMA: dict[str, Any] = {
     "day": pl.Date,
     "in_play": pl.Int64,
-    "news": pl.Boolean,  # the day's headlines are downloaded (news setups need them)
+    "news": pl.Float64,  # share of the stocks in play whose news is known (SEC filings)
     "signals": pl.Int64,
 }
 
@@ -180,9 +181,11 @@ class Desk:
     """Walks the days in order and returns the trades of each (see the module doc)."""
 
     def __init__(self, store: Store, cfg: DeskConfig, kinds: pl.DataFrame, daily: pl.DataFrame,
-                 setups: Collection[str] | None = None) -> None:  # fmt: skip
+                 setups: Collection[str] | None = None, sec: SecNews | None = None) -> None:  # fmt: skip
         self.store, self.cfg, self.r = store, cfg, cfg.research
         self.kinds = kinds
+        # News before 2026 comes from SEC filings (Alpaca's headlines start in 2026).
+        self.sec = sec
         self.setups = set(setups or self.r.setups)
         context = (
             daily_context(daily, self.r.atr_days, cfg.universe.adv_days)
@@ -263,8 +266,8 @@ class Desk:
         to_close = int((d.close - at_new_york(day, time(9, 30))).total_seconds() // 60)
         flat = min(S.FLAT, to_close - 2)  # 13:00 closes on half days
         ctx = self._context(day)
-        news_file = self._read("news", day)
         rows: list[dict[str, Any]] = []
+        known_share = 0.0
         in_play: list[str] = []
         signals = 0
         if full is not None and not ctx.is_empty():
@@ -286,15 +289,15 @@ class Desk:
             if in_play:
                 bars = full.filter(pl.col("symbol").is_in(in_play))
                 minutes = session(bars, day, d.close)
-                news = (
-                    news_flags(news_file, day)
-                    if news_file is not None
-                    else news_flags(pl.DataFrame(), day)
-                )
-                frame = frame_for_day(minutes, premarket(bars, day), ctx, news, spy)
                 wanted = {s for s in S.STOCK_SETUPS if s in self.setups}
-                if news_file is None:
+                if self.sec is not None and self.sec.available:
+                    known = self.sec.known(day, in_play)
+                    news = news_flags(self.sec.news(day, known), day)
+                    known_share = len(known) / len(in_play)
+                else:  # no news source: the news setups sit out
+                    known, news = set(), news_flags(pl.DataFrame(), day)
                     wanted -= NEWS_SETUPS
+                frame = frame_for_day(minutes, premarket(bars, day), ctx, news, spy, known=known)
                 sig = S.stock_signals(frame, wanted)
                 if "overnight" in self.setups:
                     sig = pl.concat([sig, S.overnight_signals(frame)])
@@ -329,7 +332,7 @@ class Desk:
         info = {
             "day": day,
             "in_play": len(in_play),
-            "news": news_file is not None,
+            "news": known_share,
             "signals": signals,
         }
         return rows, info
@@ -512,7 +515,9 @@ def run_chunk(root: str, cfg: DeskConfig, warm: Sequence[Day], days: Sequence[Da
                 ].to_list()
             )
     daily = store.daily("daily", first, last).filter(pl.col("symbol").is_in(list(names)))
-    desk = Desk(store, cfg, kinds_of(store), daily, setups)
+    every = calendar(store)
+    span = [d.day for d in every if first <= d.day <= last + timedelta(days=10)]
+    desk = Desk(store, cfg, kinds_of(store), daily, setups, SecNews(store, span, first, last))
     rows: list[dict[str, Any]] = []
     infos: list[dict[str, Any]] = []
     for d in warm:

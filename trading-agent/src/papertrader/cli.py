@@ -1679,6 +1679,32 @@ def d_data_news_check() -> None:
         typer.echo(f"{day.isoformat():<12}{few:>22}{every:>12}")
 
 
+@d_data_app.command("filings")
+def d_data_filings() -> None:
+    """Download the SEC's filings of every company and match them to D's stocks (the news of
+    the backtest years; about 1.5 GB to download, then 10-30 minutes of reading)."""
+    import polars as pl
+
+    from papertrader.d.filings import FilingsError, refresh
+    from papertrader.d.store import Store, StoreBusyError, StoreFullError
+
+    runtime = _system_d()
+    agent = runtime.settings.sec_user_agent
+    if not agent:
+        raise _fail("SEC_USER_AGENT is not set in .env (the SEC requires a contact on every request; "
+                    "system A uses the same setting).")  # fmt: skip
+    store = Store(runtime.settings.d_store, max_gb=runtime.config.desk.data.max_gb)
+    try:
+        with store.lock():
+            mapping, filings = refresh(store, agent, echo=typer.echo)
+    except (FilingsError, StoreFullError, StoreBusyError) as exc:
+        raise _fail(str(exc)) from exc
+    stocks = store.read("meta", "symbols").filter(pl.col("kind") == "stock").height
+    by_ticker = mapping.filter(pl.col("how") == "ticker").height
+    typer.echo(f"Matched {mapping['symbol'].n_unique():,} of {stocks:,} stocks to SEC companies ({by_ticker:,} "
+               f"by ticker, {mapping.height - by_ticker:,} by name); {filings.height:,} filings since October 2015.")  # fmt: skip
+
+
 @d_data_app.command("status")
 def d_data_status() -> None:
     """What the history covers: files, days, size, and survivorship."""

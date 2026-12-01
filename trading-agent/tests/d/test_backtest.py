@@ -27,7 +27,7 @@ from papertrader.d.backtest import (
 from papertrader.d.scorecard import cards, lines
 from papertrader.d.store import Store
 
-from .synthetic import DAYS, HALF_DAY, NO_NEWS, desk
+from .synthetic import DAYS, HALF_DAY, UNFILED, desk
 
 START, END = date(2023, 12, 1), date(2024, 1, 31)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -65,7 +65,7 @@ def test_every_setup_is_played_with_its_twin_and_late_copies(result: Result) -> 
     assert (t.filter(pl.col("reason") == "target")["label"] == 1).all()
     days = result.days
     assert days.height == len([d for d in DAYS if START <= d <= END])
-    assert not days.filter(pl.col("day") == NO_NEWS)["news"][0]
+    assert 0 < days["news"].mean() < 1  # S11 has no SEC company: its news is unknown
 
 
 def test_twins_and_late_entries_follow_the_rules(result: Result) -> None:
@@ -88,12 +88,14 @@ def test_twins_and_late_entries_follow_the_rules(result: Result) -> None:
     ).all()  # twins keep the direction (last half flips a coin)
 
 
-def test_half_days_close_early_and_missing_headlines_skip_the_news_setups(result: Result) -> None:
+def test_half_days_close_early_and_unknown_news_keeps_the_news_setups_away(result: Result) -> None:
     t = result.trades
     half = t.filter((pl.col("day") == HALF_DAY) & (pl.col("reason") != "next_open"))
     assert half.height and half["exit_m"].max() <= 208  # flat 2 minutes before 13:00
-    quiet = t.filter(pl.col("day") == NO_NEWS)
-    assert quiet.height and quiet.filter(pl.col("setup").is_in(list(NEWS_SETUPS))).is_empty()
+    news = t.filter(pl.col("setup").is_in(list(NEWS_SETUPS)) & (pl.col("variant") == "signal"))
+    assert news.height and set(news["setup"].unique()) >= {"gap_go", "gap_fade", "earnings_drift"}
+    assert UNFILED not in news["symbol"].to_list()  # its news is unknown, not "none"
+    assert UNFILED in t.filter(pl.col("setup") == "orb5")["symbol"].to_list()  # it trades the rest
 
 
 def test_runs_repeat_exactly_and_years_can_run_side_by_side(

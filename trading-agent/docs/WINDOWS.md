@@ -374,16 +374,17 @@ nothing is fetched twice. D's history is not in the nightly backup: it can alway
 downloaded again.
 
 **5. Phase D2: test the playbook on the history.** After the update
-(`schtasks /run /tn pt-update`), from Termius. This first downloads what is missing (the
-headlines, about an hour the first time), then replays 2016-2024 minute by minute (10-30
-minutes). `-d` keeps it running after you close Termius:
+(`schtasks /run /tn pt-update`), from Termius. This first fetches the SEC's filings of
+every company (the news of 2016-2024: about 1.5 GB, then 10-30 minutes of matching),
+then replays 2016-2024 minute by minute (10-30 minutes). `-d` keeps it running after you
+close Termius:
 
 ```bash
-docker compose exec -d app-d sh -c "papertrader d data download; papertrader d backtest"
+docker compose exec -d app-d sh -c "papertrader d data filings; papertrader d backtest"
 ```
 
-About an hour and a half later, read the report (one line per setup, then year by year)
-and send me a photo of it:
+About an hour later, read the report (one line per setup, then year by year) and send me
+a photo of it:
 
 ```bash
 docker compose exec app-d sh -c "cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)"
