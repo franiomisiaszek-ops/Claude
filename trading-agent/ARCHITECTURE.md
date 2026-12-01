@@ -751,6 +751,7 @@ hub sends its alerts tagged [D]; the hub's commands and the web app show it from
 | Setups | `d/setups.py`, [docs/D_PLAYBOOK.md](docs/D_PLAYBOOK.md) | The playbook's rules as detectors returning signals (side, entry, stop, target, exit profile); one attempt per setup, stock and day; the noise area, last half hour and overnight sleeve. Shared with the live loop (D5) |
 | Exits | `d/exits.py` | Fills and exits on minute bars (market, stop and limit orders; PRO, TARGET, EOD, TIMED, TRAIL, OVERNIGHT), conservative inside a bar; R with a floor; costs per share from `d/costs.py` |
 | Backtester | `d/backtest.py`, `papertrader d backtest` | Day by day, years in parallel processes (each with a warm-up): stocks in play, signals, trades with random twins and 1/3/5/10-minute late entries, triple-barrier labels; refuses the sealed holdout (2025 on); saves the trades under `backtests/` |
+| Swing test | `d/swing.py`, `papertrader d swing` | Earnings drift on daily bars: SEC earnings sessions with a day-1 move of 1+ ATR, entered at the next open, stop 2 ATR (= R), held 5-60 days; split-adjusted within each trade; random same-stock twins away from earnings, a day-late copy, SPY over the same days; trades crossing into the holdout are not scored |
 | Scorecards | `d/scorecard.py` | Per setup: development years and the check year, R after costs, profit factor, good years, random twin, edge left late, midday shadow, the Avanza share, and the gate |
 
 ## Design rules

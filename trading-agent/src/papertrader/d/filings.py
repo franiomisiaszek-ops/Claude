@@ -278,6 +278,48 @@ def _headline(form: pl.Expr, items: pl.Expr) -> pl.Expr:
     )
 
 
+def sessions(moments: pl.Series, days: list[date]) -> pl.Series:
+    """The trading day each moment is news for: the first day whose 16:00 comes after it
+    (16:00 the day before to 16:00). None after the last day."""
+    closes = pl.Series([at_new_york(d, time(16, 0)) for d in days], dtype=pl.Datetime("us", "UTC"))
+    index = closes.search_sorted(moments, side="right")
+    return pl.Series([days[i] if i < len(days) else None for i in index.to_list()], dtype=pl.Date)
+
+
+def read_filings(store: Store, first: date, last: date) -> pl.DataFrame:
+    """The saved filings accepted from a week before `first` to the end of `last`."""
+    if not store.exists("meta", "sec_filings"):
+        return pl.DataFrame(schema=FILING_SCHEMA)
+    start = datetime.combine(first - timedelta(days=7), time(0), UTC)
+    end = datetime.combine(last + timedelta(days=1), time(0), UTC)
+    return (
+        pl.scan_parquet(store.path("meta", "sec_filings"))
+        .filter(pl.col("accepted").is_between(start, end, closed="left"))
+        .collect()
+    )
+
+
+def earnings_days(store: Store, days: list[date], first: date, last: date) -> pl.DataFrame:
+    """(symbol, day): the trading day each earnings release (8-K item 2.02) was news for."""
+    schema = {"symbol": pl.String, "day": pl.Date}
+    if not store.exists("meta", "sec_map") or not days:
+        return pl.DataFrame(schema=schema)
+    filings = read_filings(store, first, last).filter(
+        (pl.col("form") == "8-K") & pl.col("items").str.contains(EARNINGS_ITEM, literal=True)
+    )
+    if filings.is_empty():
+        return pl.DataFrame(schema=schema)
+    mapping = store.read("meta", "sec_map").select("symbol", "cik")
+    return (
+        filings.with_columns(sessions(filings["accepted"], days).alias("day"))
+        .drop_nulls("day")
+        .join(mapping, on="cik")
+        .select("symbol", "day")
+        .unique()
+        .sort(["symbol", "day"])
+    )
+
+
 class SecNews:
     """The filings of D's stocks as the news of each trading day (16:00 the day before to
     16:00), and which stocks the SEC covers on a day (the others' news is unknown)."""
@@ -291,22 +333,10 @@ class SecNews:
         self.by_day: dict[date, pl.DataFrame] = {}
         if self.mapping.is_empty() or not store.exists("meta", "sec_filings") or not days:
             return
-        start = datetime.combine(first - timedelta(days=7), time(0), UTC)
-        end = datetime.combine(last + timedelta(days=1), time(0), UTC)
-        filings = (
-            pl.scan_parquet(store.path("meta", "sec_filings"))
-            .filter(pl.col("accepted").is_between(start, end, closed="left"))
-            .collect()
-        )
+        filings = read_filings(store, first, last)
         if filings.is_empty():
             return
-        closes = pl.Series(
-            [at_new_york(d, time(16, 0)) for d in days], dtype=pl.Datetime("us", "UTC")
-        )
-        index = closes.search_sorted(filings["accepted"], side="right")
-        session = pl.Series(
-            [days[i] if i < len(days) else None for i in index.to_list()], dtype=pl.Date
-        )
+        session = sessions(filings["accepted"], days)
         news = (
             filings.with_columns(session.alias("day"))
             .drop_nulls("day")

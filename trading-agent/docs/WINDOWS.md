@@ -398,3 +398,12 @@ docker compose exec app-d sh -c 'cat $(ls -t /app/d-data/backtests/*-report.txt 
 ```
 
 If it shows the old report (same time in its name as before), it is still running.
+
+**6. The swing test (earnings drift held for days, after D2).** It needs the SEC filings
+from step 5 and takes about 5-15 minutes:
+
+```bash
+docker compose exec -d app-d papertrader d swing
+```
+
+Then show the newest report with the same command as in step 5.

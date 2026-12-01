@@ -77,6 +77,25 @@ closed two minutes before the close.
 | 15 | Gold `noise_gld` | Setup 12 on GLD | TRAIL | as 12 |
 | 16 | Bitcoin `noise_btc` | Setup 12 on BTC/USD, its "open" at 09:30 New York, only in the windows, Alpaca's crypto fee (from 2021) | TRAIL | as 12 |
 
+## Swing: earnings drift held for days (after D2)
+
+D2's day trades all lost after costs, but holding a stock in the direction of its
+earnings gap paid a little whatever the entry minute. The research says that drift lasts
+weeks: prices underreact to earnings (Bernard and Thomas 1989), and the stock's own
+reaction around the release measures the surprise (Chan, Jegadeesh and Lakonishok 1996;
+Brandt, Kishore, Santa-Clara and Venkatachalam 2008). Fixed before the first run
+(`desk.swing`, `papertrader d swing`):
+
+| Rule | |
+|---|---|
+| Signal | An earnings release (SEC 8-K item 2.02) is news for a session (16:00 the day before to 16:00), and the stock closes that day 1 ATR or more from the close before: up -> buy, down -> sell short |
+| Stocks | D's trade universe: $5 or more, $20M a day or more on average |
+| Entry | The next day's open (an alert the evening before; copyable on Avanza for longs) |
+| Stop | 2 ATR from the entry, checked on each day's low or high; a gap through it fills at the open. That distance is R |
+| Exit | The close after 20 trading days (judged on these); 5, 10, 40 and 60 days are shown |
+| Next to it | A random twin (same stock and direction, a random day of the same year at least 5 days from its earnings, its own ATR), the same trade entered a day late, and SPY over the same days |
+| Not scored | Trades that would run into the sealed holdout (2025 on) |
+
 ## Process rules (from experienced traders, enforced in code)
 
 - Trade only stocks in play; one attempt per setup, stock and day.

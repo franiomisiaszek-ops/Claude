@@ -876,12 +876,35 @@ class DeskResearch(_Strict):
         return self
 
 
+class DeskSwing(_Strict):
+    """D's swing test (after D2's day trades failed): earnings drift held for days.
+
+    Fixed before the first run (docs/D_PLAYBOOK.md, "Swing"): an earnings filing (8-K item
+    2.02) and a day-1 move of `move_atr` ATRs or more; in at the next open in that
+    direction, stop `stop_atr` ATRs away (that distance is R), out at the close after
+    `hold_days` trading days. Judged on `hold_days`; the other horizons are shown."""
+
+    move_atr: float = Field(default=1.0, gt=0)
+    stop_atr: float = Field(default=2.0, gt=0)
+    hold_days: int = Field(default=20, ge=1, le=120)
+    horizons: tuple[int, ...] = (5, 10, 20, 40, 60)
+    late_days: int = Field(default=1, ge=1, le=10)  # entered this many days late (copying by hand)
+    quiet_days: int = Field(default=5, ge=0, le=30)  # random twins stay this far from earnings
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        if self.hold_days not in self.horizons:
+            raise ValueError("desk.swing.hold_days must be one of desk.swing.horizons")
+        return self
+
+
 class DeskConfig(_Strict):
     """System D, "The Desk" (docs/D_RESEARCH.md): its data, research rules and costs."""
 
     data: DeskData = DeskData()
     universe: DeskUniverse = DeskUniverse()
     research: DeskResearch = DeskResearch()
+    swing: DeskSwing = DeskSwing()
     costs: DeskCosts = DeskCosts()
     avanza: DeskAvanza = DeskAvanza()
 

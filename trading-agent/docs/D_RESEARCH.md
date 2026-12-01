@@ -126,6 +126,7 @@ docker compose exec app-d papertrader d data status       # what is there, survi
 docker compose exec app-d papertrader d costs             # what trades cost
 docker compose exec app-d papertrader d data filings      # D2: SEC filings, the news of 2016-2024
 docker compose exec app-d papertrader d backtest          # D2: every setup over 2016-2024
+docker compose exec app-d papertrader d swing             # earnings drift held for days
 ```
 
 Set-up steps for your PC: [WINDOWS.md](WINDOWS.md), section "System D".
@@ -186,6 +187,11 @@ The news setups came out near zero: gap-and-go +0.02R (1,355 trades), earnings d
 twins of gap-and-go and earnings drift earned +0.07R and +0.08R: holding a stock in the
 direction of its news gap paid a little, whatever the entry minute, and their costs were
 small (0.03R to 0.06R, wide stops). No setup passed the gate or kept an edge 3 minutes late.
+
+**Next (agreed 1 Dec 2026): the swing test.** Earnings drift held for days instead of
+hours, where costs are small next to the move and long trades can be copied on Avanza
+(`papertrader d swing`; rules in [D_PLAYBOOK.md](D_PLAYBOOK.md), "Swing"). The same gate;
+if it fails too, D is stopped or refocused.
 
 **Honest limits, known before the first run:**
 

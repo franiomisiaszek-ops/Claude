@@ -1779,6 +1779,52 @@ def d_backtest(
     )
 
 
+@d_app.command("swing")
+def d_swing(
+    start: Annotated[
+        str, typer.Option(help="First day, YYYY-MM-DD (default: the development start).")
+    ] = "",
+    end: Annotated[
+        str, typer.Option(help="Last day, YYYY-MM-DD (default: the end of the check year).")
+    ] = "",
+    workers: Annotated[int, typer.Option(help="Years run side by side (processes).")] = 0,
+) -> None:
+    """Earnings drift held for days: the swing test after D2 (needs `d data filings`)."""
+    import os
+    from datetime import date
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.backtest import HoldoutError
+    from papertrader.d.store import Store
+    from papertrader.d.swing import lines, run_swing, save
+    from papertrader.db.types import utcnow
+
+    settings, desk = get_settings(), get_config().desk
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
+    count = workers or max(1, min(4, (os.cpu_count() or 2) - 1))
+    typer.echo(f"Swing test on {count} processes ...")
+    try:
+        result = run_swing(
+            Store(settings.d_store), desk, first, last, workers=count, echo=typer.echo
+        )
+    except (HoldoutError, FileNotFoundError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
+    report = lines(result.trades, desk, result.start, result.end)
+    saved = save(result, settings.d_store / "backtests", utcnow())
+    report_path = saved.with_name(saved.name.replace("-trades.parquet", "-report.txt"))
+    report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
+    typer.echo("")
+    for line in report:
+        typer.echo(line)
+    typer.echo(
+        f"\n(Took {result.seconds / 60:.0f} minutes. Trades saved to {saved}; this report to {report_path}.)"
+    )
+
+
 @d_app.command("costs")
 def d_costs(
     position_sek: Annotated[float, typer.Option(help="Avanza position size in SEK.")] = 5200.0,
