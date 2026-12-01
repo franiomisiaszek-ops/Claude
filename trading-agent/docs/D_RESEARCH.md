@@ -176,6 +176,17 @@ enough to copy on Avanza. What happened next (agreed with you): download the hea
 add the standard fill guess next to the worst case, add the breakout exactly as
 published (`orb5_paper`), run again, and only then decide on phase D3.
 
+**Final D2 run (1 Dec 2026: standard fills, SEC news known for 93% of the stocks in play):
+nothing passed.** The fairer fill guess lifted the opening-range breakouts (orb5 -1.65R to
+-0.58R; the worst case is still -1.25R, so minute bars cannot settle trades with stops
+that tight), and the published rule (`orb5_paper`, -0.69R) did no better than ours: their
+small edge before costs (about +0.3R to +0.4R) is eaten by about 1R of costs at the open.
+The news setups came out near zero: gap-and-go +0.02R (1,355 trades), earnings drift
++0.01R (2,505), gap fade -0.03R (282), snap-back -0.40R; none beat its random twin. The
+twins of gap-and-go and earnings drift earned +0.07R and +0.08R: holding a stock in the
+direction of its news gap paid a little, whatever the entry minute, and their costs were
+small (0.03R to 0.06R, wide stops). No setup passed the gate or kept an edge 3 minutes late.
+
 **Honest limits, known before the first run:**
 
 - Survivorship: the symbol list grows from about 5,100 (2016) to 11,400 (2024), so the
