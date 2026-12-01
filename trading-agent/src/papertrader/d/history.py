@@ -245,7 +245,7 @@ class AlpacaHistory:
     def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> list[dict[str, Any]]:
         from alpaca.data.requests import NewsRequest
 
-        request = NewsRequest(symbols=",".join(symbols), start=start, end=end, sort="asc",
+        request = NewsRequest(symbols=",".join(symbols) or None, start=start, end=end, sort="asc",
                               include_content=False, exclude_contentless=False)  # fmt: skip
         raw = self._call("send news", self._news.get_news, request)
         return list(raw.get("news", [])) if isinstance(raw, dict) else []
@@ -324,6 +324,22 @@ class Downloader:
         if row is None or (row.status in ("done", "open") and not self.store.exists(dataset, part)):
             return None
         return row.status
+
+    def forget_empty(self, dataset: str) -> int:
+        """Ask again for the days of `dataset` that came back empty. Returns how many."""
+        if self.sessions is None:
+            return 0
+        with self.sessions() as session:
+            rows = session.scalars(
+                select(DataPart).where(DataPart.dataset == dataset, DataPart.status == "empty")
+            ).all()
+            for row in rows:
+                self.store.path(dataset, row.part).unlink(missing_ok=True)
+                session.delete(row)
+            session.commit()
+        if rows:
+            self.echo(f"{dataset}: {len(rows):,} empty days will be asked for again")
+        return len(rows)
 
     def _record(
         self, dataset: str, part: str, status: str, *, rows: int = 0, size: int = 0, symbols: int = 0,
@@ -765,8 +781,10 @@ def run_download(
     minutes: float | None,
     echo: Callable[[str], None] | None = None,
     source: HistorySource | None = None,
+    retry_empty: Collection[str] = (),
 ) -> Progress:
-    """One download run under the store's lock (the nightly job and the command use this)."""
+    """One download run under the store's lock (the nightly job and the command use this).
+    `retry_empty`: datasets whose empty days are asked for again (e.g. after a source fix)."""
     source = source or make_source(settings, cfg)
     if source is None:
         raise SourceError(
@@ -774,4 +792,7 @@ def run_download(
         )
     store = Store(settings.d_store, max_gb=cfg.data.max_gb)
     with store.lock():
-        return Downloader(store, sessions, cfg, source, now=now, echo=echo).run(minutes=minutes)
+        downloader = Downloader(store, sessions, cfg, source, now=now, echo=echo)
+        for dataset in retry_empty:
+            downloader.forget_empty(dataset)
+        return downloader.run(minutes=minutes)

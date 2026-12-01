@@ -297,6 +297,16 @@ def test_a_day_without_headlines_is_known_to_have_none(
     downloader(store, sessions, source).run()
     assert store.exists("news", quiet.isoformat())
     assert not [c for c in source.calls if c["timeframe"] == "news"]
+    # After a fix at the source, the empty days can be asked for again.
+    again = FakeSource()
+    loader = downloader(store, sessions, again)
+    forgotten = loader.forget_empty("news")
+    assert forgotten > 0 and not store.exists("news", quiet.isoformat())
+    loader.run()
+    assert (
+        0 < len([c for c in again.calls if c["timeframe"] == "news"]) <= forgotten
+    )  # days without stocks ask nothing
+    assert store.exists("news", quiet.isoformat())
 
 
 def test_a_time_limit_does_the_latest_days_first(store: Store, sessions: sessionmaker[Session],

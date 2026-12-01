@@ -1635,6 +1635,10 @@ def d_data_download(
     minutes: Annotated[
         float, typer.Option(help="Stop after this many minutes (0: until the history is complete).")
     ] = 0,
+    retry_empty: Annotated[
+        list[str] | None,
+        typer.Option(help="Ask again for the days of this dataset that came back empty."),
+    ] = None,
 ) -> None:
     """Download what is missing (resumable; the nightly job does the same, time-limited)."""
     from papertrader.d.history import SourceError, run_download
@@ -1645,10 +1649,34 @@ def d_data_download(
     source = _d_source(runtime)
     try:
         progress = run_download(runtime.settings, runtime.config.desk, runtime.session_factory, now=utcnow,
-                                minutes=minutes or None, echo=typer.echo, source=source)  # fmt: skip
+                                minutes=minutes or None, echo=typer.echo, source=source,
+                                retry_empty=retry_empty or ())  # fmt: skip
     except (StoreBusyError, StoreFullError, SourceError) as exc:
         raise _fail(str(exc)) from exc
     typer.echo(progress.summary())
+
+
+@d_data_app.command("news-check")
+def d_data_news_check() -> None:
+    """Ask Alpaca for headlines on a few dates: how far back does D's login get news?"""
+    from datetime import date, time
+
+    from papertrader.d.history import SourceError
+    from papertrader.ingest.timeutil import at_new_york
+
+    runtime = _system_d()
+    source = _d_source(runtime)
+    big = ["AAPL", "TSLA", "NVDA", "AMZN"]
+    typer.echo(f"{'day':<12}{'AAPL TSLA NVDA AMZN':>22}{'all stocks':>12}")
+    for day in (date(2016, 6, 1), date(2019, 6, 3), date(2022, 6, 1), date(2024, 6, 3), date(2025, 6, 2),
+                date(2026, 3, 2), date(2026, 6, 1), date(2026, 11, 2)):  # fmt: skip
+        start, end = at_new_york(day, time(0)), at_new_york(day, time(23, 59))
+        try:
+            few, every = len(source.news(big, start, end)), len(source.news([], start, end))
+        except SourceError as exc:
+            typer.echo(f"{day.isoformat():<12}  refused: {exc}")
+            continue
+        typer.echo(f"{day.isoformat():<12}{few:>22}{every:>12}")
 
 
 @d_data_app.command("status")

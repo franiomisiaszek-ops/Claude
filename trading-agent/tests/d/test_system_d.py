@@ -157,3 +157,19 @@ def test_the_d_commands(project: Path) -> None:
     assert "0.00 GB of 30 GB" in status.output and "keys are not in .env yet" in status.output
     download = runner.invoke(app, ["d", "data", "download", "--minutes", "1"])
     assert download.exit_code == 1 and "ALPACA_D_API_KEY" in download.output
+
+
+def test_the_news_check_and_asking_again_for_empty_days(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert runner.invoke(app, ["db", "upgrade"]).exit_code == 0
+    monkeypatch.setattr(history_module, "make_source", lambda _settings, _cfg: FakeSource())
+    check = runner.invoke(app, ["d", "data", "news-check"])
+    assert check.exit_code == 0, check.output
+    assert (
+        "all stocks" in check.output
+        and "2016-06-01" in check.output
+        and "2026-11-02" in check.output
+    )
+    again = runner.invoke(app, ["d", "data", "download", "--minutes", "1", "--retry-empty", "news"])
+    assert again.exit_code == 0, again.output
