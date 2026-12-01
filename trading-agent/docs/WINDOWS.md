@@ -389,4 +389,11 @@ and send me a photo of it:
 docker compose exec app-d sh -c "cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)"
 ```
 
+That is for Termius (the Windows command prompt). In PowerShell (a prompt starting with
+`PS`), use single quotes instead, or PowerShell tries to run `head` itself:
+
+```bash
+docker compose exec app-d sh -c 'cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)'
+```
+
 If it shows the old report (same time in its name as before), it is still running.
