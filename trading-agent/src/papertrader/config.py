@@ -821,8 +821,8 @@ class DeskAvanza(_Strict):
 
 
 D_SETUPS: tuple[str, ...] = (
-    "orb5", "orb15", "orb30", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim", "vwap_reject",
-    "failed_breakout", "hod_momentum", "rs_leader", "snap_back", "nr7_orb", "earnings_drift",
+    "orb5", "orb15", "orb30", "orb5_paper", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim",
+    "vwap_reject", "failed_breakout", "hod_momentum", "rs_leader", "snap_back", "nr7_orb", "earnings_drift",
     "noise_spy", "noise_qqq", "last_half", "last_half_big", "overnight", "noise_gld", "noise_btc",
 )  # fmt: skip
 

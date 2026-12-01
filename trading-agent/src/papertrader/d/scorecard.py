@@ -3,7 +3,8 @@
 Per setup, on the development years (2016-2023) and the check year (2024): trades, wins,
 the average result in R after costs, what costs took, the profit factor, in how many
 years it made money, its random twin (does the entry beat chance?), the same trades
-entered 3 minutes late (can a person copy it?), the midday shadow, and the share cheap
+entered 3 minutes late (can a person copy it?), the same signals with worst-case fills
+inside the bars (how much rides on that guess), the midday shadow, and the share cheap
 enough to copy on Avanza. A setup passes the gate to paper trading only if all of these
 hold (docs/D_PLAYBOOK.md): 300+ trades, +0.08R or more, profit factor 1.2+, positive in 5
 of 8 development years and in 2024, and better than its random twin.
@@ -37,6 +38,7 @@ class Card:
     late: dict[int, float]  # minutes late -> R per signal
     midday_n: int
     midday_r: float
+    worst_r: float  # the same signals with worst-case fills inside the bars
     avanza_share: float
     by_year: dict[int, tuple[int, float]] = field(default_factory=dict)
     gate: bool = False
@@ -97,6 +99,12 @@ def cards(trades: pl.DataFrame, cfg: DeskConfig) -> list[Card]:
             & pl.col("year").is_in(dev_years)
         )
         midday_r = float(midday["r"].mean()) if midday.height else math.nan  # type: ignore[arg-type]
+        strict = mine.filter(
+            (pl.col("variant") == "worst")
+            & pl.col("window").is_in(windows)
+            & pl.col("year").is_in(dev_years)
+        )
+        worst_r = float(strict["r"].sum()) / n if n else math.nan
         avanza = float(dev["avanza_ok"].mean()) if n else math.nan  # type: ignore[arg-type]
         reasons = []
         if n < r.gate_trades:
@@ -115,7 +123,7 @@ def cards(trades: pl.DataFrame, cfg: DeskConfig) -> list[Card]:
         copy_r = late.get(r.copy_delay, math.nan) if r.copy_delay else avg
         copy = gate and copy_r > 0
         out.append(Card(setup, n, win, avg, cost, pf, t, positive, active, check_n, check_r, random_r, late,
-                        midday.height, midday_r, avanza, by_year, gate, copy, ", ".join(reasons)))  # fmt: skip
+                        midday.height, midday_r, worst_r, avanza, by_year, gate, copy, ", ".join(reasons)))  # fmt: skip
     return out
 
 
@@ -146,7 +154,7 @@ def lines(
         f"headlines on {news:.0%} of days. Results in R after costs.",
         "",
         f"{'setup':<16}{'n':>6}{'win':>5}{'avgR':>7}{'cost':>6}{'PF':>6}{'+yrs':>6}"
-        f"{r.validation_year!s:>7}{'rand':>7}{'late' + str(late):>7}{'mid':>7}{'gate':>6}",
+        f"{r.validation_year!s:>7}{'rand':>7}{'late' + str(late):>7}{'worst':>7}{'gate':>6}",
     ]
     for c in all_cards:
         pf = (
@@ -159,7 +167,7 @@ def lines(
         out.append(
             f"{c.setup:<16}{c.n:>6}{_pct(c.win)}{_r(c.avg_r, 7)}{_r(c.cost_r, 6).replace('+', ' ')}{pf:>6}"
             f"{f'{c.years_positive}/{c.years}':>6}{_r(c.check_r, 7)}{_r(c.random_r, 7)}"
-            f"{_r(c.late.get(late, math.nan), 7)}{_r(c.midday_r, 7)}{('YES' if c.gate else 'no'):>6}"
+            f"{_r(c.late.get(late, math.nan), 7)}{_r(c.worst_r, 7)}{('YES' if c.gate else 'no'):>6}"
         )
     years = sorted({y for c in all_cards for y in c.by_year})
     out += [
@@ -187,7 +195,7 @@ def lines(
         "Cheap enough to copy on Avanza (costs at most "
         f"{cfg.avanza.max_cost_r}R): " + (", ".join(f"{c.setup} {c.avanza_share:.0%}" for c in avanza) or "none")
         + ".",
-        "rand = the same trades with random entries; late = R per signal entered late; mid = 12:00-15:00 "
-        "signals (not traded).",
+        "rand = the same trades with random entries; late = R per signal entered late; worst = with "
+        "worst-case fills inside the minute bars (the results use the standard guess).",
     ]  # fmt: skip
     return out

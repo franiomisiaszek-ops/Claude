@@ -88,15 +88,42 @@ def test_targets_need_a_tick_through_and_the_stop_wins_a_tie() -> None:
         and t.exits[0].kind == "limit"
         and t.r_gross == pytest.approx(2.0)
     )
-    both = bars([QUIET, (10.0, 10.5, 9.7, 10.3)])
-    t = simulate(both, plan(stop=9.8, target=10.4))
+    up_bar = bars([QUIET, (10.0, 10.5, 9.7, 10.3)])  # closed up: open -> low -> high
+    t = simulate(up_bar, plan(stop=9.8, target=10.4))
     assert t is not None and t.reason == "stop"
 
 
-def test_on_the_bar_a_stop_order_fills_only_the_stop_counts() -> None:
+def test_inside_a_bar_the_path_follows_its_close_and_worst_puts_the_stop_first() -> None:
+    down_bar = bars([QUIET, (10.0, 10.5, 9.7, 9.9)])  # closed down: open -> high -> low
+    path = simulate(down_bar, plan(stop=9.8, target=10.4))
+    assert path is not None and path.reason == "target"
+    worst = simulate(down_bar, plan(stop=9.8, target=10.4, fills="worst"))
+    assert worst is not None and worst.reason == "stop"
+    short = simulate(bars([QUIET, (10.0, 10.3, 9.5, 10.2)]), plan(side=-1, stop=10.2, target=9.6))
+    assert short is not None and short.reason == "target"  # closed up: the low came first
+
+
+def test_the_bar_a_stop_order_fills_on() -> None:
     b = bars([QUIET, (10.3, 11.5, 10.35, 11.4), (11.4, 11.5, 11.3, 11.4)])
-    t = simulate(b, plan(level=10.5, cancel_m=150, stop=10.3, target=11.0))
-    assert t is not None and t.reason == "target" and t.exit_m == 2
+    path = simulate(b, plan(level=10.5, cancel_m=150, stop=10.3, target=11.0))
+    assert path is not None and path.reason == "target" and path.exit_m == 1  # filled on the way up
+    worst = simulate(b, plan(level=10.5, cancel_m=150, stop=10.3, target=11.0, fills="worst"))
+    assert (
+        worst is not None and worst.reason == "target" and worst.exit_m == 2
+    )  # only the stop is checked
+    dipped = bars(
+        [QUIET, (10.2, 10.6, 10.0, 10.55)]
+    )  # the dip below the stop came before the breakout
+    assert simulate(dipped, plan(level=10.5, cancel_m=150, stop=10.3, exit_m=1)).reason == "time"  # type: ignore[union-attr]
+    strict = simulate(dipped, plan(level=10.5, cancel_m=150, stop=10.3, fills="worst"))
+    assert (
+        strict is not None and strict.reason == "stop" and strict.exit_price == 10.3
+    )  # at the stop, not the open
+    faded = bars(
+        [QUIET, (10.2, 10.6, 10.0, 10.1)]
+    )  # up through the level, then down through the stop
+    t = simulate(faded, plan(level=10.5, cancel_m=150, stop=10.3))
+    assert t is not None and t.reason == "stop" and t.exit_m == 1
 
 
 def test_pro_takes_half_at_1r_then_moves_the_stop_to_break_even() -> None:

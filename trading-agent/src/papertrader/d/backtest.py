@@ -67,7 +67,7 @@ def _span(*ranges: tuple[int, int]) -> tuple[int, ...]:
 NOISE_CHECKS = tuple(range(29, 360, 30))
 # Random twins: the minutes a setup's signal can come at (docs/D_PLAYBOOK.md).
 RANDOM_MINUTES: dict[str, tuple[int, ...]] = {
-    "orb5": _span((4, 148)), "orb15": _span((14, 148)), "orb30": _span((29, 148)),
+    "orb5": _span((4, 148)), "orb15": _span((14, 148)), "orb30": _span((29, 148)), "orb5_paper": _span((4, 148)),
     "gap_go": _span((5, 60)), "gap_fade": _span((15, 90)), "first_pullback": _span((15, 150)),
     "vwap_reclaim": _span((30, 375)), "vwap_reject": _span((30, 375)), "failed_breakout": _span((30, 150)),
     "hod_momentum": _span((30, 150), (330, 375)), "rs_leader": _span((30, 150)),
@@ -81,7 +81,7 @@ TRADE_SCHEMA: dict[str, Any] = {
     "year": pl.Int32,
     "setup": pl.String,
     "symbol": pl.String,
-    "variant": pl.String,  # signal | random | late1 | late3 | late5 | late10
+    "variant": pl.String,  # signal | worst (worst-case fills) | random | late1 | late3 | late5 | late10
     "side": pl.Int8,
     "signal_m": pl.Int64,
     "window": pl.String,  # trade (09:30-12:00, 15:00-16:00) | midday (only scored)
@@ -355,6 +355,10 @@ class Desk:
                 window = "trade"
             if real is not None:
                 out.append(self._row(day, sig, "signal", real, window, adv.get(symbol)))
+            # The same signal with worst-case fills inside each bar (how much rides on them).
+            strict = simulate(bars[symbol], self._plan(sig, atr[symbol], flat, fills="worst"))
+            if strict is not None:
+                out.append(self._row(day, sig, "worst", strict, window, adv.get(symbol)))
             # The random twin: same stock, day, direction, risk and exits; a random minute.
             twin = self._twin(sig, base, rng, frame, atr, flat, in_play)
             if twin is not None:
@@ -376,7 +380,7 @@ class Desk:
         return out
 
     def _plan(self, sig: dict[str, Any], atr: float, flat: int, *, delay: int = 0,
-              target: float | None = None) -> Plan:  # fmt: skip
+              target: float | None = None, fills: str = "path") -> Plan:  # fmt: skip
         stop_entry = sig["entry"] == "stop"
         profile = sig["profile"]
         floor = (self.r.trail_risk_atr if profile == "TRAIL" else self.r.min_risk_atr) * atr
@@ -389,9 +393,11 @@ class Desk:
         return Plan(
             side=int(sig["side"]), start_m=int(sig["m"]) + 1 + delay, profile=profile, exit_m=exit_m,
             min_risk=floor, level=sig["level"] if stop_entry else None,
-            cancel_m=min(int(sig["end_m"]), flat) if stop_entry else None, stop=sig["stop"],
+            cancel_m=min(int(sig["end_m"]), flat) if stop_entry else None,
+            stop=None if sig["stop_atr"] is not None else sig["stop"],
+            stop_distance=sig["stop_atr"] * atr if sig["stop_atr"] is not None else None,
             target=target if target is not None else sig["target"],
-            target_r=None if target is not None else sig["target_r"], next_open=next_open,
+            target_r=None if target is not None else sig["target_r"], next_open=next_open, fills=fills,
         )  # fmt: skip
 
     def _twin(self, sig: dict[str, Any], base: Plan, rng: random.Random, frame: pl.DataFrame,

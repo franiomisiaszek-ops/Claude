@@ -42,9 +42,21 @@ def test_every_setup_is_played_with_its_twin_and_late_copies(result: Result) -> 
     t = result.trades
     assert t.schema == pl.Schema(TRADE_SCHEMA)
     assert t["day"].min() >= START and t["day"].max() <= END  # type: ignore[operator]
-    assert set(t["variant"].unique()) == {"signal", "random", "late1", "late3", "late5", "late10"}
+    assert set(t["variant"].unique()) == {
+        "signal",
+        "worst",
+        "random",
+        "late1",
+        "late3",
+        "late5",
+        "late10",
+    }
+    real, strict = t.filter(pl.col("variant") == "signal"), t.filter(pl.col("variant") == "worst")
+    assert (
+        strict.height == real.height and strict["r"].sum() <= real["r"].sum()
+    )  # worst-case fills cost
     played = set(t.filter(pl.col("variant") == "signal")["setup"].unique())
-    assert {"orb5", "orb15", "orb30", "gap_go", "first_pullback", "noise_spy", "noise_gld", "noise_btc",
+    assert {"orb5", "orb15", "orb30", "orb5_paper", "gap_go", "first_pullback", "noise_spy", "noise_gld", "noise_btc",
             "last_half", "overnight"} <= played  # fmt: skip
     assert (t["risk"] > 0).all() and t["r"].is_finite().all()
     assert ((t["r_gross"] - t["cost_r"] - t["r"]).abs() < 1e-9).all()

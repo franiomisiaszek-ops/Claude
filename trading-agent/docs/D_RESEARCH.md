@@ -131,7 +131,7 @@ Set-up steps for your PC: [WINDOWS.md](WINDOWS.md), section "System D".
 
 ## Phase D2: the playbook and the backtester (built)
 
-**The playbook** ([D_PLAYBOOK.md](D_PLAYBOOK.md)): 16 setups (21 variants) from the
+**The playbook** ([D_PLAYBOOK.md](D_PLAYBOOK.md)): 16 setups (22 variants, with the published breakout) from the
 research and from experienced day traders, each written as exact rules in
 `d/setups.py`: opening-range breakouts, gap-and-go and the gap fade (news decides which),
 the first pullback, VWAP reclaim and reject, the failed breakout, high-of-day momentum,
@@ -146,9 +146,10 @@ the live desk will trade it (phase D5), with the same code:
   ATR $0.50+) among the 50 whose whole day was downloaded.
 - Indicators are computed bar by bar from that bar and the ones before. A test cuts days
   short at many minutes and checks that no earlier value or signal changes.
-- Fills are conservative (next open; stops jumped through fill at the worse open; targets
-  need a tick through; a bar touching stop and target counts the stop). Every trade pays
-  spreads, slippage and fees (D1's cost model), and results are in R after costs.
+- Fills: next open; stops jumped through fill at the worse open; targets need a tick
+  through; inside a bar the standard guess (a bar that closed up went low first, then
+  high), with the worst case shown next to it. Every trade pays spreads, slippage and fees
+  (D1's cost model), and results are in R after costs.
 - Next to every trade: a **random twin** (same stock, day, direction, risk and exits; a
   random minute of the setup's window, seeded) and the same trade **entered 1, 3, 5 and 10
   minutes late**, as when you copy an alert by hand.
@@ -161,7 +162,18 @@ the live desk will trade it (phase D5), with the same code:
 after costs, what costs took, the profit factor, in how many years it made money, 2024
 alone, the random twin, the edge left 3 minutes late, the midday shadow, and the gate:
 300+ trades, +0.08R or more, profit factor 1.2+, positive in 5 of 8 years and in 2024,
-better than random. Trades and the report are saved under `D_DATA_DIR/backtests/`.
+better than random; and how much rides on the fill guess (the worst case). Trades and
+the report are saved under `D_DATA_DIR/backtests/`.
+
+**First run (1 Dec 2026, 2016-2024, worst-case fills, no headlines yet): nothing passed.**
+Before costs, the stock setups earned about 0R a trade (between -0.01R and +0.03R; the
+opening-range breakouts -0.3R to -0.6R), so costs (0.1R to 0.4R a trade, about 1R for the
+breakouts with their tiny stops) made every one of them lose. Only the market's
+noise-area momentum had a small edge before costs (QQQ +0.12R, SPY +0.09R), and after
+costs it was about zero. None beat its random twin by enough, and almost none was cheap
+enough to copy on Avanza. What happened next (agreed with you): download the headlines,
+add the standard fill guess next to the worst case, add the breakout exactly as
+published (`orb5_paper`), run again, and only then decide on phase D3.
 
 **Honest limits, known before the first run:**
 

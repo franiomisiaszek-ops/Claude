@@ -33,10 +33,11 @@ SIGNAL_SCHEMA = {
     "profile": pl.String,  # EOD | PRO | TARGET | TIMED | TRAIL | OVERNIGHT
     "end_m": pl.Int64,  # time stop (and, for stop orders, when they are cancelled)
     "ref": pl.Float64,  # the price when the signal came
+    "stop_atr": pl.Float64,  # if set: the stop is this many ATRs from the actual entry
 }
 
 STOCK_SETUPS = (
-    "orb5", "orb15", "orb30", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim", "vwap_reject",
+    "orb5", "orb15", "orb30", "orb5_paper", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim", "vwap_reject",
     "failed_breakout", "hod_momentum", "rs_leader", "snap_back", "nr7_orb", "earnings_drift",
 )  # fmt: skip
 NOISE_SETUPS = {"noise_spy": "SPY", "noise_qqq": "QQQ", "noise_gld": "GLD", "noise_btc": "BTC/USD"}
@@ -59,6 +60,7 @@ def _emit(
     end_m: int = FLAT,
     entry: str = "next",
     level: pl.Expr | None = None,
+    stop_atr: float | None = None,
 ) -> pl.DataFrame:
     rows = frame.filter(when.fill_null(False))
     if rows.is_empty():
@@ -78,6 +80,7 @@ def _emit(
         pl.lit(profile).alias("profile"),
         pl.lit(end_m, dtype=pl.Int64).alias("end_m"),
         pl.col("close").alias("ref"),
+        pl.lit(stop_atr, dtype=pl.Float64).alias("stop_atr"),
     )
 
 
@@ -123,6 +126,19 @@ def stock_signals(f: pl.DataFrame, setups: Collection[str] = STOCK_SETUPS) -> pl
             _emit(f, at_range_end & up, name, 1, entry="stop", level=hi, stop=hi - 0.1 * atr, profile="EOD", end_m=NOON),
             _emit(f, at_range_end & down, name, -1, entry="stop", level=lo, stop=lo + 0.1 * atr, profile="EOD", end_m=NOON),
         ]  # fmt: skip
+
+    if "orb5_paper" in setups:  # 1b. as published: the first 5-minute candle's way, at 09:35's open
+        first = pl.col("m") == 4
+        up, down = (
+            pl.col("or5_close") > pl.col("day_open"),
+            pl.col("or5_close") < pl.col("day_open"),
+        )
+        out += [
+            _emit(f, first & up, "orb5_paper", 1, stop=c - 0.1 * atr, stop_atr=0.1, profile="EOD"),
+            _emit(
+                f, first & down, "orb5_paper", -1, stop=c + 0.1 * atr, stop_atr=0.1, profile="EOD"
+            ),
+        ]
 
     if "gap_go" in setups:  # 2. a news gap that holds its pre-market high and opening range
         top = pl.max_horizontal(

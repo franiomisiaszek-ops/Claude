@@ -1,13 +1,17 @@
 """How a trade plays out on minute bars: the fill, the exits, and what it costs in R.
 
-Conservative on purpose (docs/D_PLAYBOOK.md, "Exits"):
+Conservative where it matters (docs/D_PLAYBOOK.md, "Exits"):
 
 * A market entry fills at the next bar's open. A stop order fills at its price, or at
   the open when the price jumps through it.
 * A stop that the price jumps through fills at the worse opening price.
 * Targets are limit orders: filled only when the price trades a tick through them.
-* If one bar touches both the stop and the target, the stop counts. On the bar a stop
-  order fills, only the stop is checked (the order of events inside it is unknown).
+* Inside a bar, minute data does not say what came first, the high or the low. Two rules:
+  - "path" (the standard one, used for the results): a bar that closes up went open ->
+    low -> high -> close, one that closes down went open -> high -> low -> close (a flat
+    bar counts against the trade);
+  - "worst" (shown next to it): the stop always comes first, and on the bar a stop order
+    fills only the stop is checked.
 * PRO moves the stop to break-even from the bar after the one that took the half.
 
 R is the risk per share from the actual entry to the stop, never less than the floor
@@ -72,6 +76,7 @@ class Plan:
     target_r: float | None = None
     next_open: float | None = None  # OVERNIGHT: the price it is sold at
     tick: float = 0.01
+    fills: str = "path"  # path | worst: what comes first inside a bar (see the module doc)
 
 
 @dataclass(frozen=True)
@@ -104,10 +109,6 @@ class Trade:
         return (
             sum(f.weight * self.side * (f.price - self.entry.price) for f in self.exits) / self.risk
         )
-
-
-def _hit_stop(side: int, low: float, high: float, stop: float) -> bool:
-    return low <= stop if side == 1 else high >= stop
 
 
 def _through(side: int, low: float, high: float, price: float, tick: float) -> bool:
@@ -160,26 +161,37 @@ def simulate(bars: Bars, plan: Plan) -> Trade | None:
     one_r = price + side * risk
     last = plan.exit_m
     j = i
+    worst = plan.fills == "worst"
     while j < n and bars.m[j] <= last:
         m, o, h, lo, c = bars.m[j], bars.open[j], bars.high[j], bars.low[j], bars.close[j]
-        unsure = stop_order and j == i  # the bar the stop order filled on
-        if _hit_stop(side, lo, h, stop):
-            fill = min(stop, o) if side == 1 else max(stop, o)
-            trade.exits.append(Fill(m, fill, remaining, "stop"))
+        inside = stop_order and j == i and price != o  # a stop order filled during this bar
+        if not inside and side * (o - stop) <= 0:  # opened through the stop
+            trade.exits.append(Fill(m, o, remaining, "stop"))
             trade.reason = "breakeven" if moved else "stop"
             return trade
-        if (
-            plan.profile == "PRO"
-            and not half_taken
-            and not unsure
-            and _through(side, lo, h, one_r, plan.tick)
-        ):
-            trade.exits.append(Fill(m, one_r, 0.5, "limit"))
-            remaining, half_taken, to_breakeven = 0.5, True, True
-        if target is not None and not unsure and _through(side, lo, h, target, plan.tick):
-            trade.exits.append(Fill(m, target, remaining, "limit"))
-            trade.reason = "target"
-            return trade
+        adverse = lo if side == 1 else h
+        if worst:
+            order: tuple[str, ...] = ("stop",) if inside else ("stop", "gain")
+        else:
+            with_trade = c >= o if side == 1 else c <= o  # the bar closed the trade's way (or flat)
+            if inside:  # filled on the way to the bar's favourable extreme
+                order, adverse = ("gain", "stop"), (c if with_trade else adverse)
+            else:
+                order = ("stop", "gain") if with_trade else ("gain", "stop")
+        for step in order:
+            if step == "stop":
+                if side * (adverse - stop) <= 0:
+                    trade.exits.append(Fill(m, stop, remaining, "stop"))
+                    trade.reason = "breakeven" if moved else "stop"
+                    return trade
+                continue
+            if plan.profile == "PRO" and not half_taken and _through(side, lo, h, one_r, plan.tick):
+                trade.exits.append(Fill(m, one_r, 0.5, "limit"))
+                remaining, half_taken, to_breakeven = 0.5, True, True
+            if target is not None and _through(side, lo, h, target, plan.tick):
+                trade.exits.append(Fill(m, target, remaining, "limit"))
+                trade.reason = "target"
+                return trade
         if plan.profile == "TRAIL" and bars.trail_long is not None and bars.trail_short is not None:
             line = bars.trail_long[j] if side == 1 else bars.trail_short[j]
             if line is not None and side * (c - line) < 0:

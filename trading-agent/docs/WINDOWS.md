@@ -373,21 +373,20 @@ If a download stops (PC off, network gone), the next one continues where it stop
 nothing is fetched twice. D's history is not in the nightly backup: it can always be
 downloaded again.
 
-**5. Phase D2: test the playbook on the history (about 10-30 minutes).** After the update
-(`schtasks /run /tn pt-update`), from Termius:
+**5. Phase D2: test the playbook on the history.** After the update
+(`schtasks /run /tn pt-update`), from Termius. This first downloads what is missing (the
+headlines, about an hour the first time), then replays 2016-2024 minute by minute (10-30
+minutes). `-d` keeps it running after you close Termius:
 
 ```bash
-docker compose exec app-d papertrader d backtest
+docker compose exec -d app-d sh -c "papertrader d data download; papertrader d backtest"
 ```
 
-It replays 2016-2024 minute by minute and prints one line per setup, then the results
-year by year. Send me a photo of the whole output. To keep it running after you close
-Termius, add `-d` (as with the download) and read the saved report later:
-
-```bash
-docker compose exec -d app-d papertrader d backtest
-```
+About an hour and a half later, read the report (one line per setup, then year by year)
+and send me a photo of it:
 
 ```bash
-docker compose exec app-d sh -c 'cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)'
+docker compose exec app-d sh -c "cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)"
 ```
+
+If it shows the old report (same time in its name as before), it is still running.

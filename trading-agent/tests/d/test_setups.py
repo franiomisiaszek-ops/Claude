@@ -99,6 +99,16 @@ def test_opening_range_breakouts(signals: tuple[pl.DataFrame, pl.DataFrame]) -> 
         assert (orb["end_m"] == S.NOON).all() and (orb["profile"] == "EOD").all()
 
 
+def test_the_opening_range_breakout_as_published(
+    signals: tuple[pl.DataFrame, pl.DataFrame],
+) -> None:
+    frames, sig = signals
+    paper = facts(frames, sig.filter(pl.col("setup") == "orb5_paper"))
+    assert paper.height > 0 and (paper["m"] == 4).all() and (paper["entry"] == "next").all()
+    assert (paper["side"] == (paper["or5_close"] - paper["day_open"]).sign()).all()
+    assert (paper["stop_atr"] == 0.1).all() and (paper["profile"] == "EOD").all()
+
+
 def test_news_decides_between_gap_and_go_and_the_fade(
     signals: tuple[pl.DataFrame, pl.DataFrame],
 ) -> None:

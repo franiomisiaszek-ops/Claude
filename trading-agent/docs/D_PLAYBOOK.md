@@ -32,11 +32,18 @@ Tuning comes in phase D3, on the training years only.
 | TIMED | The stop, otherwise out at a fixed time |
 | TRAIL | Out at the next open after a close beyond the trail line (VWAP or the noise boundary, whichever is closer) |
 
-Fills are conservative: a stop that the price jumps through fills at the worse opening
-price; targets are limit orders, filled only when the price trades a cent through them;
-if a bar touches both the stop and the target, the stop counts; on the bar a stop order
-fills, only the stop is checked. Every trade pays half the spread, slippage (more at the
-open and on stops) and the sell fees (`papertrader d costs`); limit fills pay only fees.
+Fills: a stop that the price jumps through fills at the worse opening price; targets are
+limit orders, filled only when the price trades a cent through them. Minute bars do not
+say whether the high or the low came first, so the results use the standard guess: a bar
+that closed up went open, low, high, close; one that closed down went open, high, low,
+close (a flat bar counts against the trade). Next to it the scorecard shows the worst
+case (the stop always first; on the bar a stop order fills, only the stop is checked).
+Every trade pays half the spread, slippage (more at the open and on stops) and the sell
+fees (`papertrader d costs`); limit fills pay only fees.
+
+(D2's first run used only the worst case. It decided the opening-range breakouts, whose
+stops are a tenth of a day's range and often sit inside one minute's bar, so both are
+now shown; the change was agreed before any rerun.)
 
 R is never less than 5% of ATR (a stop a few cents away would make any result look
 huge); for TRAIL, which has no fixed stop, R is at least a quarter of ATR. A trade whose
@@ -48,6 +55,7 @@ closed two minutes before the close.
 | # | Setup | Rules (long; short is the mirror image) | Exit | Source |
 |---|---|---|---|---|
 | 1 | Opening-range breakout `orb5`, `orb15`, `orb30` | In play. The opening range (first 5, 15 or 30 minutes) closed up -> buy stop at its high (closed down -> sell stop at its low), active until 12:00. Stop 10% of ATR from the entry | EOD | Zarattini, Barbon, Aziz 2024; Crabel 1990 |
+| 1b | Opening-range breakout as published `orb5_paper` | In play. The first 5-minute candle closed up -> buy at 09:35's open (down -> sell; flat: nothing). Stop 10% of ATR from the entry. Added after D2's first run, to check our version (1) against the paper's own rule, unchanged | EOD | Zarattini, Barbon, Aziz 2024 |
 | 2 | Gap-and-go `gap_go` | In play, news before the open, gap +3% or more. Minutes 5-60: a close above both the pre-market high and the 5-minute range high, above VWAP. Stop: the 5-minute range low (at most 1 ATR away). Target 2R | PRO | SMB Capital; Aziz; Chan 2003 (news moves continue) |
 | 3 | Gap fade `gap_fade` | In play, **no** news, gap 3% or more. Minutes 15-90: a close below the 15-minute range low and below VWAP -> short. Stop: the 15-minute range high. Target: half the gap filled (skipped if less than 1R) | PRO | Chan 2003 (moves without news reverse) |
 | 4 | First pullback `first_pullback` | In play. The day's high is at least 0.5 ATR above the open; since that high the price came back to within 0.1 ATR of VWAP or the 20-minute average without closing below VWAP; now a close above the bar before. Minutes 15-150. Stop: the low since the high. Target 2R | PRO | Bellafiore / SMB "first pullback"; Raschke (Holy Grail) |
