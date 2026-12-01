@@ -38,6 +38,7 @@ from papertrader.d.models import DataPart
 from papertrader.d.store import (
     BAR_SCHEMA,
     DAILY_SCHEMA,
+    NEWS_SCHEMA,
     Store,
     StoreFullError,
     bars_frame,
@@ -620,7 +621,8 @@ class Downloader:
                                      "headline": str(item.get("headline") or ""),
                                      "source": str(item.get("source") or "")})  # fmt: skip
         part = day.isoformat()
-        if not rows:
+        if not rows:  # an empty file says "no headlines", where no file says "not downloaded yet"
+            self.store.write("news", part, pl.DataFrame(schema=NEWS_SCHEMA))
             self._record("news", part, "empty", seconds=self.clock() - started,
                          note=f"{len(stocks)} stocks, no headlines")  # fmt: skip
             return 0, 0
@@ -685,7 +687,12 @@ class Downloader:
             if item in seen:
                 continue
             seen.add(item)
-            if item[0] != "daily" and self.status(*item) in ("done", "empty"):
+            known = self.status(*item) if item[0] != "daily" else None
+            if item[0] == "news" and known == "empty" and not self.store.exists(*item):
+                self.store.write(
+                    "news", item[1], pl.DataFrame(schema=NEWS_SCHEMA)
+                )  # from before the empty files
+            if known in ("done", "empty"):
                 continue
             if item[0] == "daily" and self.status(*item) == "done":
                 continue

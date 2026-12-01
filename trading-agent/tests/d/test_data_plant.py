@@ -283,6 +283,22 @@ def test_the_first_minutes_scan_and_the_stocks_in_play(
     assert crypto.height == 1440 and crypto["symbol"][0] == "BTC/USD"
 
 
+def test_a_day_without_headlines_is_known_to_have_none(
+    store: Store, sessions: sessionmaker[Session]
+) -> None:
+    downloader(store, sessions).run()
+    quiet = date(2024, 2, 6)  # no stock in play had news that day
+    assert (
+        store.exists("news", quiet.isoformat()) and store.read("news", quiet.isoformat()).is_empty()
+    )
+    # Days recorded as empty before these files existed get theirs without asking again.
+    store.path("news", quiet.isoformat()).unlink()
+    source = FakeSource()
+    downloader(store, sessions, source).run()
+    assert store.exists("news", quiet.isoformat())
+    assert not [c for c in source.calls if c["timeframe"] == "news"]
+
+
 def test_a_time_limit_does_the_latest_days_first(store: Store, sessions: sessionmaker[Session],
                                                 monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     monkeypatch.setattr(history_module, "RECENT_OPEN", 5)
