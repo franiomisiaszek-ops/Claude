@@ -820,11 +820,68 @@ class DeskAvanza(_Strict):
     max_position: Fraction = 0.50  # of the capital
 
 
+D_SETUPS: tuple[str, ...] = (
+    "orb5", "orb15", "orb30", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim", "vwap_reject",
+    "failed_breakout", "hod_momentum", "rs_leader", "snap_back", "nr7_orb", "earnings_drift",
+    "noise_spy", "noise_qqq", "last_half", "last_half_big", "overnight", "noise_gld", "noise_btc",
+)  # fmt: skip
+
+
+class DeskResearch(_Strict):
+    """System D's research rules (docs/D_PLAYBOOK.md): which years for what, which stocks."""
+
+    dev_start: date = date(2016, 1, 4)
+    dev_end: date = date(2023, 12, 31)  # develop on these years ...
+    validation_year: int = 2024  # ... check on this one ...
+    holdout_start: date = date(2025, 1, 1)  # ... and keep these sealed until the very end
+    in_play: int = Field(default=20, ge=1, le=50)  # stocks in play a day (top by relative volume)
+    min_price: float = Field(default=5.0, ge=0)
+    min_atr_usd: float = Field(default=0.50, ge=0)
+    min_rvol: float = Field(default=1.0, ge=0)
+    rvol_days: int = Field(default=14, ge=5, le=60)
+    atr_days: int = Field(default=14, ge=5, le=60)
+    # Trades open in these windows (New York); signals in between are only scored ("midday").
+    windows: tuple[tuple[time, time], ...] = (
+        (time(9, 30), time(12, 0)),
+        (time(15, 0), time(16, 0)),
+    )
+    flat: time = time(15, 58)  # everything closed (except the overnight sleeve)
+    delays: tuple[int, ...] = (1, 3, 5, 10)  # edge decay: entries this many minutes late
+    # R is never less than this share of ATR (a stop a few cents away makes results explode);
+    # for the trailing exits (no fixed stop) R is at least `trail_risk_atr` of ATR.
+    min_risk_atr: float = Field(default=0.05, gt=0, le=1)
+    trail_risk_atr: float = Field(default=0.25, gt=0, le=2)
+    noise_days: int = Field(default=14, ge=5, le=60)  # the noise area: average move over these days
+    copy_delay: int = Field(default=3, ge=0)  # an alert's edge must survive this delay
+    seed: int = 7  # random-entry baselines are reproducible
+    setups: tuple[str, ...] = D_SETUPS
+    avanza_position_sek: float = Field(default=5250, gt=0)  # for the "worth copying" share
+    # The gate a setup must pass before it trades on the paper account (D_PLAYBOOK.md).
+    gate_trades: int = Field(default=300, ge=1)
+    gate_expectancy_r: float = 0.08
+    gate_profit_factor: float = 1.2
+    gate_positive_years: int = Field(default=5, ge=1)
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        if not self.dev_start < self.dev_end < self.holdout_start:
+            raise ValueError("desk.research: dev_start < dev_end < holdout_start")
+        if not self.dev_end.year < self.validation_year < self.holdout_start.year + 1:
+            raise ValueError(
+                "desk.research.validation_year must lie between dev_end and holdout_start"
+            )
+        unknown = set(self.setups) - set(D_SETUPS)
+        if unknown:
+            raise ValueError(f"desk.research.setups: unknown setups {sorted(unknown)}")
+        return self
+
+
 class DeskConfig(_Strict):
-    """System D, "The Desk" (docs/D_RESEARCH.md). Phase D1: its data plant and cost models."""
+    """System D, "The Desk" (docs/D_RESEARCH.md): its data, research rules and costs."""
 
     data: DeskData = DeskData()
     universe: DeskUniverse = DeskUniverse()
+    research: DeskResearch = DeskResearch()
     costs: DeskCosts = DeskCosts()
     avanza: DeskAvanza = DeskAvanza()
 

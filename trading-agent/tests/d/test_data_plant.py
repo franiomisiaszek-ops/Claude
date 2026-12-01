@@ -240,8 +240,9 @@ def test_the_history_downloads_once_and_resumes(
     assert split == 2.0
     gone = bars.filter(pl.col("symbol") == "GONE")["day"].max()
     assert gone == date(2024, 1, 10)  # the delisted stock is in the history until it went
-    assert all(c["adjustment"] in ("raw", "split") for c in source.calls) and all(
-        len(c["symbols"]) <= 3 for c in source.calls
+    bars = [c for c in source.calls if c["timeframe"] != "news"]
+    assert all(c["adjustment"] in ("raw", "split") for c in bars) and all(
+        len(c["symbols"]) <= 3 for c in bars
     )
 
     again = FakeSource()
@@ -273,6 +274,11 @@ def test_the_first_minutes_scan_and_the_stocks_in_play(
             )
         ).one()
     assert note is not None and '"in_play": ["BBB"' in note  # BBB's hot open ranks first
+    news = store.read("news", hot.isoformat())
+    assert news["symbol"].unique().to_list() == ["BBB"]  # only the stocks in play, not "ZZZ"
+    assert (
+        "earnings" in news["headline"][0] and news["created_at"][0].hour == 12
+    )  # 07:00 New York, in UTC
     crypto = store.read("crypto", hot.isoformat())
     assert crypto.height == 1440 and crypto["symbol"][0] == "BTC/USD"
 

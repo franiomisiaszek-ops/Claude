@@ -316,7 +316,7 @@ To see everything the app logged recently: `docker compose logs app --since 2h`.
   installed version; keep Windows Defender on, and plan a move to Windows 11 or a small
   Linux server for a long run.
 
-## 10. System D, the day-trading desk (phase D1: its data)
+## 10. System D, the day-trading desk (phases D1-D2: its data and backtests)
 
 System D is built in phases ([D_RESEARCH.md](D_RESEARCH.md)). In phase D1 it only
 downloads its market history; it does not trade yet and is not part of the experiment.
@@ -372,3 +372,22 @@ docker compose exec app-d papertrader d data status
 If a download stops (PC off, network gone), the next one continues where it stopped;
 nothing is fetched twice. D's history is not in the nightly backup: it can always be
 downloaded again.
+
+**5. Phase D2: test the playbook on the history (about 10-30 minutes).** After the update
+(`schtasks /run /tn pt-update`), from Termius:
+
+```bash
+docker compose exec app-d papertrader d backtest
+```
+
+It replays 2016-2024 minute by minute and prints one line per setup, then the results
+year by year. Send me a photo of the whole output. To keep it running after you close
+Termius, add `-d` (as with the download) and read the saved report later:
+
+```bash
+docker compose exec -d app-d papertrader d backtest
+```
+
+```bash
+docker compose exec app-d sh -c 'cat $(ls -t /app/d-data/backtests/*-report.txt | head -1)'
+```

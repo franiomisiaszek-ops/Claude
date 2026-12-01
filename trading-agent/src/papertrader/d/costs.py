@@ -74,12 +74,16 @@ def stock_side(
     cfg: DeskCosts,
     *,
     stop: bool = False,
+    limit: bool = False,
     session_minutes: int = SESSION_MINUTES,
 ) -> SideCost:
-    """One side of a US stock trade. `stop`: an exit at a stop (it slips more)."""
+    """One side of a US stock trade. `stop`: a stop order (it slips more). `limit`: a limit
+    order filled at its price (no spread crossed, no slippage; only the fees)."""
     notional = abs(price * shares)
     spread = half_spread_bps(adv, cfg) * time_multiplier(minutes_after_open, cfg, session_minutes)
     slip = spread * (cfg.stop_slippage_share if stop else cfg.slippage_share)
+    if limit:
+        spread = slip = 0.0
     fees = 0.0
     if side == "sell":
         fees += notional * cfg.sec_fee_per_million / 1_000_000
@@ -105,9 +109,10 @@ def stock_round_trip(
 
 
 def crypto_side(notional: float, cfg: DeskCosts, *, maker: bool = False) -> SideCost:
-    """One side of a Bitcoin trade on Alpaca: its fee plus half the spread."""
-    fee = notional * (cfg.crypto_maker if maker else cfg.crypto_taker)
-    return SideCost(cfg.crypto_half_spread_bps, 0.0, fee, abs(notional))
+    """One side of a Bitcoin trade on Alpaca: its fee plus half the spread (a maker, a
+    resting limit order, crosses no spread)."""
+    fee = abs(notional) * (cfg.crypto_maker if maker else cfg.crypto_taker)
+    return SideCost(0.0 if maker else cfg.crypto_half_spread_bps, 0.0, fee, abs(notional))
 
 
 # --------------------------------------------------------------------------- Avanza

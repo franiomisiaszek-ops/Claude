@@ -728,17 +728,17 @@ never a page with data.
 | News | `notify/news.py` | Bullets: headline, why it matters (the citing agent's claim, else the stored labels), source, plain web link only |
 | /ask | `notify/ask.py` | A compact summary of the systems' data and a Haiku answer from it only; purpose "ask" in B's spending, outside B's budget and the comparison |
 
-## System D, the day-trading desk (phase D1)
+## System D, the day-trading desk (phases D1-D2)
 
 `d/`: a fourth system, **not part of the experiment**, built in phases
 ([docs/D_RESEARCH.md](docs/D_RESEARCH.md)). It has its own schema (`sys_d`), config
 (`config/d.yaml`, section `desk`), Alpaca login (`ALPACA_D_*`) and container (`app-d`). The
 hub sends its alerts tagged [D]; the hub's commands and the web app show it from phase D6
-(`systems.SHOWN`). Phase D1 is its data plant:
+(`systems.SHOWN`). Phase D1 is its data plant, phase D2 its playbook and backtester:
 
 | Part | Where | What |
 |---|---|---|
-| Store | `d/store.py` | Parquet files under `D_STORE` (`D_DATA_DIR` on the PC): `meta/`, `daily/` (yearly), `open/`, `full/`, `crypto/` (one file a day); atomic writes, a size limit, one writer at a time (a lock file) |
+| Store | `d/store.py` | Parquet files under `D_STORE` (`D_DATA_DIR` on the PC): `meta/`, `daily/` (yearly), `open/`, `full/`, `crypto/`, `news/` (one file a day); atomic writes, a size limit, one writer at a time (a lock file) |
 | Manifest | `d/models.py` (`d_data_parts`) | Which files are finished (done / empty / failed / open), rows, bytes, time taken |
 | Symbols | `d/symbols.py` | Alpaca's assets, active and delisted, no OTC; stock / etf / other from Nasdaq Trader's directory, else the name |
 | Universe | `d/universe.py` | Per-day features from earlier days only; prices as traded; the `split` link between bars; the scan and trade universes |
@@ -746,6 +746,11 @@ hub sends its alerts tagged [D]; the hub's commands and the web app show it from
 | Bad ticks | `d/clean.py` | `suspect` flag from earlier bars only |
 | Estimate, report | `d/estimate.py`, `d/report.py` | Sample days measured in a temporary folder and scaled up; coverage and survivorship |
 | Costs | `d/costs.py` | Backtest costs (spread by liquidity and time of day, slippage, SEC and FINRA fees), the realism haircut, Bitcoin fees, Avanza courtage and currency exchange in R |
+| Features | `d/features.py` | What is known at each minute: the day's context from daily bars (ATR, gap, yesterday's range, NR7, inside day; splits on today's terms), the stocks in play at 09:35, headline flags, and per-bar indicators (VWAP, opening ranges, high and low of day, pullback depth). Causal: a test cuts days short and checks nothing earlier changes |
+| Setups | `d/setups.py`, [docs/D_PLAYBOOK.md](docs/D_PLAYBOOK.md) | The playbook's rules as detectors returning signals (side, entry, stop, target, exit profile); one attempt per setup, stock and day; the noise area, last half hour and overnight sleeve. Shared with the live loop (D5) |
+| Exits | `d/exits.py` | Fills and exits on minute bars (market, stop and limit orders; PRO, TARGET, EOD, TIMED, TRAIL, OVERNIGHT), conservative inside a bar; R with a floor; costs per share from `d/costs.py` |
+| Backtester | `d/backtest.py`, `papertrader d backtest` | Day by day, years in parallel processes (each with a warm-up): stocks in play, signals, trades with random twins and 1/3/5/10-minute late entries, triple-barrier labels; refuses the sealed holdout (2025 on); saves the trades under `backtests/` |
+| Scorecards | `d/scorecard.py` | Per setup: development years and the check year, R after costs, profit factor, good years, random twin, edge left late, midday shadow, the Avanza share, and the gate |
 
 ## Design rules
 

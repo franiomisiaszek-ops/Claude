@@ -1672,6 +1672,59 @@ def d_data_status() -> None:
                     fg=typer.colors.YELLOW)  # fmt: skip
 
 
+@d_app.command("backtest")
+def d_backtest(
+    start: Annotated[
+        str, typer.Option(help="First day, YYYY-MM-DD (default: the development start).")
+    ] = "",
+    end: Annotated[
+        str, typer.Option(help="Last day, YYYY-MM-DD (default: the end of the check year).")
+    ] = "",
+    workers: Annotated[int, typer.Option(help="Years run side by side (processes).")] = 0,
+    setup: Annotated[
+        list[str] | None, typer.Option(help="Only these setups (repeat the option); default: all.")
+    ] = None,
+) -> None:
+    """Run the playbook's setups over the history and print each setup's scorecard."""
+    import os
+    from datetime import date
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.backtest import HoldoutError, run_backtest, save
+    from papertrader.d.scorecard import lines
+    from papertrader.d.store import Store
+    from papertrader.db.types import utcnow
+
+    settings, desk = get_settings(), get_config().desk
+    unknown = set(setup or ()) - set(desk.research.setups)
+    if unknown:
+        raise _fail(f"unknown setups: {', '.join(sorted(unknown))} (see docs/D_PLAYBOOK.md)")
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
+    count = workers or max(1, min(4, (os.cpu_count() or 2) - 1))
+    store = Store(settings.d_store)
+    typer.echo(f"Backtesting on {count} processes (a few minutes a year) ...")
+    try:
+        result = run_backtest(
+            store, desk, first, last, workers=count, setups=setup or None, echo=typer.echo
+        )
+    except (HoldoutError, FileNotFoundError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
+    report = lines(result.trades, result.days, desk, result.start, result.end)
+    saved = save(result, settings.d_store / "backtests", utcnow())
+    report_path = saved.with_name(saved.name.replace("-trades.parquet", "-report.txt"))
+    report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
+    typer.echo("")
+    for line in report:
+        typer.echo(line)
+    typer.echo(
+        f"\n(Took {result.seconds / 60:.0f} minutes. Trades saved to {saved}; this report to {report_path}.)"
+    )
+
+
 @d_app.command("costs")
 def d_costs(
     position_sek: Annotated[float, typer.Option(help="Avanza position size in SEK.")] = 5200.0,

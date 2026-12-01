@@ -11,6 +11,8 @@ Layout under the store's folder (D_STORE; on the PC, D_DATA_DIR on the E: drive)
     full/2024/2024-03-15.parquet   whole minute days (04:00-20:00) for the stocks in play
                                    and the fixed list (SPY, QQQ, GLD, sectors ...)
     crypto/2024/2024-03-15.parquet Bitcoin, minute bars for the New York day
+    news/2024/2024-03-15.parquet   headlines about that day's stocks in play (16:00 the day
+                                   before to 16:00), each with its time
 
 Minute bars carry `ts` in UTC; daily bars carry the New York trading `day`. A file is
 written to a temporary name and then renamed, so a crash never leaves half a file. The
@@ -30,7 +32,7 @@ from typing import Any
 import polars as pl
 
 DAILY_DATASETS = ("daily",)
-DAY_DATASETS = ("open", "full", "crypto")
+DAY_DATASETS = ("open", "full", "crypto", "news")
 DATASETS = (*DAILY_DATASETS, *DAY_DATASETS)
 
 BAR_SCHEMA: dict[str, Any] = {
@@ -56,6 +58,14 @@ DAILY_SCHEMA: dict[str, Any] = {
     "trades": pl.Int64,
     "vwap": pl.Float64,
     "split": pl.Float64,  # the split since the previous bar (papertrader.d.universe.split_ratios)
+}
+
+
+NEWS_SCHEMA: dict[str, Any] = {
+    "symbol": pl.String,
+    "created_at": pl.Datetime("us", "UTC"),
+    "headline": pl.String,
+    "source": pl.String,
 }
 
 
@@ -136,7 +146,13 @@ class Store:
             self.parts(dataset) if parts is None else [p for p in parts if self.exists(dataset, p)]
         )
         if not names:
-            schema = DAILY_SCHEMA if dataset in DAILY_DATASETS else BAR_SCHEMA
+            schema = (
+                DAILY_SCHEMA
+                if dataset in DAILY_DATASETS
+                else NEWS_SCHEMA
+                if dataset == "news"
+                else BAR_SCHEMA
+            )
             return pl.LazyFrame(schema=schema)
         return pl.scan_parquet([self.path(dataset, p) for p in names])
 

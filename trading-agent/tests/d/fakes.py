@@ -200,6 +200,22 @@ class FakeSource:
                 out[symbol] = bars
         return out
 
+    def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> list[dict[str, Any]]:
+        self._requests += 1
+        self.calls.append({"symbols": list(symbols), "timeframe": "news", "start": start, "end": end,
+                           "adjustment": "none"})  # fmt: skip
+        items = []
+        for symbol in symbols:
+            spec = self.specs.get(symbol)
+            if spec is None:
+                continue
+            for day in spec.hot | set(spec.gaps):  # results before the open on its big days
+                moment = datetime.combine(day, time(7, 0), NY)
+                if start <= moment <= end:
+                    items.append({"headline": f"{symbol} beats quarterly earnings, raises guidance",
+                                  "symbols": [symbol, "ZZZ"], "created_at": _z(moment), "source": "benzinga"})  # fmt: skip
+        return items
+
     def crypto_bars(
         self, symbols: Sequence[str], start: datetime, end: datetime
     ) -> dict[str, list[dict[str, Any]]]:

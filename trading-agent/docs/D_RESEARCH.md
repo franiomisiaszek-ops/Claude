@@ -23,8 +23,8 @@ Running cost target: about $50 a month (Claude about $45-55 with a $60 cap; free
 | Phase | What | Status |
 |---|---|---|
 | D1 | Foundations: D as a system, its data plant, universe, cost models | **built** (needs your set-up, below) |
-| D2 | The playbook (setup cards) and an honest minute backtester | next; stops for your OK |
-| D3 | Pattern intelligence: features, meta-labeler, look-alikes, chart model | |
+| D2 | The playbook (setup cards) and an honest minute backtester | **built**; its first numbers wait for your OK |
+| D3 | Pattern intelligence: features, meta-labeler, look-alikes, chart model | next |
 | D4 | The AI desk (Claude), with its budget | stops for your OK on the budget |
 | D5 | The live loop: streaming, risk manager, orders, trade manager | |
 | D6 | Your side: Telegram alerts, the Avanza mirror, the "Day desk" page | |
@@ -124,9 +124,58 @@ docker compose exec app-d papertrader d data estimate     # measure, then: how b
 docker compose exec app-d papertrader d data download     # everything now (resumable)
 docker compose exec app-d papertrader d data status       # what is there, survivorship
 docker compose exec app-d papertrader d costs             # what trades cost
+docker compose exec app-d papertrader d backtest          # D2: every setup over 2016-2024
 ```
 
 Set-up steps for your PC: [WINDOWS.md](WINDOWS.md), section "System D".
+
+## Phase D2: the playbook and the backtester (built)
+
+**The playbook** ([D_PLAYBOOK.md](D_PLAYBOOK.md)): 16 setups (21 variants) from the
+research and from experienced day traders, each written as exact rules in
+`d/setups.py`: opening-range breakouts, gap-and-go and the gap fade (news decides which),
+the first pullback, VWAP reclaim and reject, the failed breakout, high-of-day momentum,
+strong stock in a weak market, the overstretched snap-back, narrow-range breakouts, the
+earnings drift, the market's noise-area momentum (SPY, QQQ, gold, Bitcoin), the last half
+hour, and the overnight hold (shadow). None of their numbers was tuned on our data.
+
+**The backtester** (`papertrader d backtest`) replays every day from 2016 to 2024 the way
+the live desk will trade it (phase D5), with the same code:
+
+- At 09:35 it picks the 20 stocks in play (relative volume of the first 5 minutes, $5+,
+  ATR $0.50+) among the 50 whose whole day was downloaded.
+- Indicators are computed bar by bar from that bar and the ones before. A test cuts days
+  short at many minutes and checks that no earlier value or signal changes.
+- Fills are conservative (next open; stops jumped through fill at the worse open; targets
+  need a tick through; a bar touching stop and target counts the stop). Every trade pays
+  spreads, slippage and fees (D1's cost model), and results are in R after costs.
+- Next to every trade: a **random twin** (same stock, day, direction, risk and exits; a
+  random minute of the setup's window, seeded) and the same trade **entered 1, 3, 5 and 10
+  minutes late**, as when you copy an alert by hand.
+- Each trade is labelled by which barrier it hit first (target, stop or time): the
+  "triple-barrier" labels phase D3's models learn from.
+- **2025 onward is sealed**: the backtester refuses those dates. It is opened once, at
+  the end (phase D8).
+
+**The scorecard** it prints: per setup, the trades and wins on 2016-2023, the average R
+after costs, what costs took, the profit factor, in how many years it made money, 2024
+alone, the random twin, the edge left 3 minutes late, the midday shadow, and the gate:
+300+ trades, +0.08R or more, profit factor 1.2+, positive in 5 of 8 years and in 2024,
+better than random. Trades and the report are saved under `D_DATA_DIR/backtests/`.
+
+**Honest limits, known before the first run:**
+
+- Survivorship: the symbol list grows from about 5,100 (2016) to 11,400 (2024), so the
+  early years still miss some delisted stocks (D1's status). Compare the years.
+- Headlines: the news setups (gap-and-go, gap fade, snap-back, earnings drift) need the
+  day's headlines. The nightly job downloads them (newest first); days without them skip
+  those setups, and the report says on how many days headlines were there.
+- Avanza: with courtage and currency exchange about 1% a round trip, a day trade's stop
+  must be about 4% away before copying costs 0.25R or less. Most intraday stops are much
+  closer, so few day trades are worth copying by hand. The market and gold setups trade
+  US funds (SPY, QQQ, GLD), which Avanza does not sell to Swedish savers.
+- Minute bars hide what happens inside a minute; the conservative fills above make up for
+  part of it. Paper and live trading (D5, D8) are the real test.
 
 ## Sources
 

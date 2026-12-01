@@ -31,7 +31,7 @@ A multi-agent stock research system that **paper-trades** on Alpaca and reports 
 | 8 | Dashboard + deployment guide | **done** (the dashboard is now the web app, X5) |
 | 9 | Run on paper for 4-8 weeks | replaced by the three-way experiment |
 | X0-X6 | **Three-way experiment**: A (this system, frozen) vs B (better decisions) vs C (ETF trend portfolio), each on its own paper account | X0-X6 **done**; see [docs/EXPERIMENT.md](docs/EXPERIMENT.md) |
-| D1-D8 | **System D, "The Desk"**: an AI day-trading desk on its own paper account, with alerts to copy on Avanza. Not part of the experiment | D1 (its data plant) **built**; see [docs/D_RESEARCH.md](docs/D_RESEARCH.md) |
+| D1-D8 | **System D, "The Desk"**: an AI day-trading desk on its own paper account, with alerts to copy on Avanza. Not part of the experiment | D1 (its data plant) and D2 (its playbook and backtester) **built**; D2's first numbers wait for your OK; see [docs/D_RESEARCH.md](docs/D_RESEARCH.md) |
 
 Right now the program can load and refresh all its data, run the research agents and the
 judge, trade their decisions on the Alpaca paper account, send everything to you on
@@ -665,7 +665,7 @@ src/papertrader/
   b/                   system B: decision layer, signals, backtest, Fable test, intraday scanner, post-mortems
   experiment/          measuring A vs B vs C vs SPY (pre-registered)
   c/                   system C: rules, data, backtest, daily trades, review, live trading
-  d/                   system D: its Parquet history, universe, cost models (phase D1)
+  d/                   system D: its Parquet history, universe, costs (D1); setups, backtester, scorecards (D2)
   cli.py               the `papertrader` command
   db/                  tables, migrations, sessions
   scheduler/           the long-running service: the schedule, jobs, watchdog

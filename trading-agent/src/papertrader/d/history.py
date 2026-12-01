@@ -66,6 +66,12 @@ BAD_REQUEST = frozenset({400, 404, 422})
 INVALID_SYMBOL = re.compile(r"invalid symbol:?\s*([A-Za-z0-9._/-]+)")
 FATAL = frozenset({401, 403})
 MAX_FAILED_IN_A_ROW = 3
+NEWS_TEXT: dict[str, Any] = {
+    "symbol": pl.String,
+    "created_at": pl.String,
+    "headline": pl.String,
+    "source": pl.String,
+}
 
 
 class MissingInputError(RuntimeError):
@@ -98,6 +104,9 @@ class HistorySource(Protocol):
     def crypto_bars(
         self, symbols: Sequence[str], start: datetime, end: datetime
     ) -> dict[str, list[RawBar]]: ...
+    def news(
+        self, symbols: Sequence[str], start: datetime, end: datetime
+    ) -> list[dict[str, Any]]: ...
 
 
 class AlpacaHistory:
@@ -116,7 +125,11 @@ class AlpacaHistory:
         from alpaca.data.historical.crypto import CryptoHistoricalDataClient
         from alpaca.trading.client import TradingClient
 
-        from papertrader.ingest.alpaca_data import _Throttle, _ThrottledBarsClient
+        from papertrader.ingest.alpaca_data import (
+            _Throttle,
+            _ThrottledBarsClient,
+            _ThrottledNewsClient,
+        )
 
         class _ThrottledCryptoClient(CryptoHistoricalDataClient):
             throttle: _Throttle
@@ -130,6 +143,8 @@ class AlpacaHistory:
         self._bars.throttle = self.throttle
         self._crypto = _ThrottledCryptoClient(api_key, secret_key, raw_data=True)
         self._crypto.throttle = self.throttle
+        self._news = _ThrottledNewsClient(api_key, secret_key, raw_data=True)
+        self._news.throttle = self.throttle
         # Only reads the asset list and the calendar. Paper endpoint, like everything here.
         self._trading = TradingClient(api_key, secret_key, paper=True, raw_data=True)
         self._asof = asof or None
@@ -225,6 +240,14 @@ class AlpacaHistory:
         )
         raw = self._call("send crypto prices", self._crypto.get_crypto_bars, request)
         return dict(raw) if isinstance(raw, dict) else {}
+
+    def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> list[dict[str, Any]]:
+        from alpaca.data.requests import NewsRequest
+
+        request = NewsRequest(symbols=",".join(symbols), start=start, end=end, sort="asc",
+                              include_content=False, exclude_contentless=False)  # fmt: skip
+        raw = self._call("send news", self._news.get_news, request)
+        return list(raw.get("news", [])) if isinstance(raw, dict) else []
 
 
 # --------------------------------------------------------------------------- the downloader
@@ -563,6 +586,58 @@ class Downloader:
         frame = flag_suspect(bars_frame(_flatten(raw)))
         return self._write_day("crypto", day, frame, started, None)
 
+    def in_play_of(self, day: date) -> list[str]:
+        """The stocks in play a whole day was downloaded for (from its record)."""
+        if self.sessions is not None:
+            with self.sessions() as session:
+                note = session.scalars(select(DataPart.note).where(
+                    DataPart.dataset == "full", DataPart.part == day.isoformat())).first()  # fmt: skip
+            if note:
+                try:
+                    return list(json.loads(note).get("in_play", []))
+                except ValueError:
+                    pass
+        return self.in_play(day)
+
+    def fetch_news(self, day: date) -> tuple[int, int]:
+        """Headlines about that day's stocks in play, from 16:00 the trading day before to
+        16:00 (each with its time, so a decision only ever sees the ones before it)."""
+        started = self.clock()
+        if self.sessions is not None and self.status("full", day.isoformat()) not in (
+            "done",
+            "empty",
+        ):
+            raise MissingInputError(f"the stocks in play of {day} are not known yet")
+        stocks = self.in_play_of(day)
+        previous = self.previous(day) or day - timedelta(days=1)
+        start, end = at_new_york(previous, time(16, 0)), at_new_york(day, time(16, 0))
+        rows: list[dict[str, Any]] = []
+        for chunk in _chunks(sorted(stocks), 50):
+            for item in self.source.news(chunk, start, end):
+                for symbol in item.get("symbols") or []:
+                    if symbol in chunk:
+                        rows.append({"symbol": symbol, "created_at": str(item.get("created_at", "")),
+                                     "headline": str(item.get("headline") or ""),
+                                     "source": str(item.get("source") or "")})  # fmt: skip
+        part = day.isoformat()
+        if not rows:
+            self._record("news", part, "empty", seconds=self.clock() - started,
+                         note=f"{len(stocks)} stocks, no headlines")  # fmt: skip
+            return 0, 0
+        frame = (
+            pl.DataFrame(rows, schema=NEWS_TEXT)
+            .with_columns(
+                pl.col("created_at").str.to_datetime(time_zone="UTC", time_unit="us", strict=False)
+            )
+            .drop_nulls("created_at")
+            .unique(["symbol", "created_at", "headline"])
+            .sort(["symbol", "created_at"])
+        )
+        size = self.store.write("news", part, frame)
+        self._record("news", part, "done", rows=frame.height, size=size, symbols=frame["symbol"].n_unique(),
+                     first=day, last=day, seconds=self.clock() - started)  # fmt: skip
+        return frame.height, size
+
     def _write_day(self, dataset: str, day: date, frame: pl.DataFrame, started: float,
                    note: str | None) -> tuple[int, int]:  # fmt: skip
         part = day.isoformat()
@@ -577,7 +652,7 @@ class Downloader:
     # ------------------------------------------------------------------ a run
 
     def run(self, *, minutes: float | None = None,
-            datasets: Collection[str] = ("daily", "open", "full", "crypto")) -> Progress:  # fmt: skip
+            datasets: Collection[str] = ("daily", "open", "full", "crypto", "news")) -> Progress:  # fmt: skip
         """Fetch what is missing: the latest days first, then the backlog from the oldest."""
         try:
             return self._run(minutes, datasets)
@@ -596,7 +671,7 @@ class Downloader:
         plan: list[tuple[str, str]] = []
         if "daily" in datasets:
             plan += [("daily", str(year)) for year in sorted({d.year for d in days})]
-        day_sets = [d for d in ("open", "full", "crypto") if d in datasets]
+        day_sets = [d for d in ("open", "full", "crypto", "news") if d in datasets]
         recent = days[-RECENT_OPEN:]
         if "open" in day_sets:
             plan += [("open", d.isoformat()) for d in recent]
@@ -637,6 +712,7 @@ class Downloader:
                     "open": self.fetch_open,
                     "full": self.fetch_full,
                     "crypto": self.fetch_crypto,
+                    "news": self.fetch_news,
                 }[dataset](day)
         except StoreFullError:
             raise
