@@ -188,10 +188,19 @@ twins of gap-and-go and earnings drift earned +0.07R and +0.08R: holding a stock
 direction of its news gap paid a little, whatever the entry minute, and their costs were
 small (0.03R to 0.06R, wide stops). No setup passed the gate or kept an edge 3 minutes late.
 
-**Next (agreed 1 Dec 2026): the swing test.** Earnings drift held for days instead of
-hours, where costs are small next to the move and long trades can be copied on Avanza
-(`papertrader d swing`; rules in [D_PLAYBOOK.md](D_PLAYBOOK.md), "Swing"). The same gate;
-if it fails too, D is stopped or refocused.
+**The swing test (2 Dec 2026): nothing passed either.** Earnings drift held for days
+(`papertrader d swing`; rules in [D_PLAYBOOK.md](D_PLAYBOOK.md), "Swing"), 10,308 long and
+9,668 short trades in 2016-2023: held 20 days, longs +0.02R (profit factor 1.03, 3 of 8
+good years) and shorts -0.03R; held 60 days, longs +0.11R, but every horizon trailed SPY
+over the same days (-0.3% to -0.4% a trade) and the random same-stock twins did better
+(+0.12R): what little the longs made was the market rising, not the earnings news. This
+matches the newer research: the post-earnings drift found in older data (Bernard and
+Thomas 1989) has largely disappeared in liquid US stocks (Martineau 2022, "Rest in Peace
+Post-Earnings Announcement Drift"). Costs were not the problem here (0.05R).
+
+**Where D stands:** 22 day-trading setups and the swing test, on nine years of minute
+and daily data with honest costs, found no edge that beats chance. D stops here unless
+you decide otherwise; A, B and C are unaffected.
 
 **Honest limits, known before the first run:**
 
