@@ -898,6 +898,18 @@ class DeskSwing(_Strict):
         return self
 
 
+class DeskLab(_Strict):
+    """D's strategy lab (docs/D_LAB.md): costs and the pass bar, fixed before testing."""
+
+    auction_share: float = Field(
+        default=0.5, ge=0, le=2
+    )  # open/close auctions pay this x half-spread
+    fund_side_bps: float = Field(default=2.0, ge=0)  # a spot-Bitcoin fund, a side
+    pass_t: float = Field(default=3.0, gt=0)
+    min_trades: int = Field(default=50, ge=1)
+    min_months: int = Field(default=60, ge=1)
+
+
 class DeskConfig(_Strict):
     """System D, "The Desk" (docs/D_RESEARCH.md): its data, research rules and costs."""
 
@@ -905,6 +917,7 @@ class DeskConfig(_Strict):
     universe: DeskUniverse = DeskUniverse()
     research: DeskResearch = DeskResearch()
     swing: DeskSwing = DeskSwing()
+    lab: DeskLab = DeskLab()
     costs: DeskCosts = DeskCosts()
     avanza: DeskAvanza = DeskAvanza()
 

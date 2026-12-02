@@ -407,3 +407,11 @@ docker compose exec -d app-d papertrader d swing
 ```
 
 Then show the newest report with the same command as in step 5.
+
+**7. The strategy lab (docs/D_LAB.md, about 10-20 minutes).**
+
+```bash
+docker compose exec -d app-d papertrader d lab
+```
+
+Then show the newest report with the same command as in step 5.

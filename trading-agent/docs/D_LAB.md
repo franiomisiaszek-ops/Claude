@@ -51,6 +51,26 @@ Cheap re-checks, shown but not expected to pass (weak or decayed in recent evide
 | `gld_overnight` | GLD from every close to the next open |
 | `btc_night` | Bitcoin from 16:00 New York to 09:30 the next trading day (2021-2024; the cost of a spot-Bitcoin fund at the open and close, 2 bp a side) |
 
+## How the rules meet the clock (implementation notes, not changes)
+
+- Nothing trades at a price it has not seen. `overnight_selloff` and `rsi2` decide at
+  15:49 (11 minutes before the close, when market-on-close orders must be in), with that
+  minute's price in place of the close; `pension_pair` measures the month so far to the
+  close of the day before it trades; `reversal_monthly` decides on the month-end close
+  and trades at the next open; `activist_13d` buys at the first open after the filing.
+- Random twins: the same instrument, direction and holding time from a random day of the
+  same year; for the monthly portfolio, 25 random liquid stocks each month (compared
+  before costs, since the selection is what is judged).
+
+## Run it
+
+```
+docker compose exec app-d papertrader d lab                   # everything, 2016-2024
+docker compose exec app-d papertrader d lab --only rsi2       # one strategy
+```
+
+The report and every trade are saved under `D_DATA_DIR/backtests/` (`*-lab-*`).
+
 ## Next (lab v2, needs new free downloads)
 
 - `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or

@@ -198,9 +198,14 @@ matches the newer research: the post-earnings drift found in older data (Bernard
 Thomas 1989) has largely disappeared in liquid US stocks (Martineau 2022, "Rest in Peace
 Post-Earnings Announcement Drift"). Costs were not the problem here (0.05R).
 
-**Where D stands:** 22 day-trading setups and the swing test, on nine years of minute
-and daily data with honest costs, found no edge that beats chance. D stops here unless
-you decide otherwise; A, B and C are unaffected.
+**Where D stood after D2:** 22 day-trading setups and the swing test, on nine years of
+minute and daily data with honest costs, found no edge that beats chance.
+
+**Next (2 Dec 2026): the strategy lab.** Five research reviews agreed that retail edges
+survive only where trades are nearly free (index funds at the official open or close) or
+held for weeks around big events. The lab tests those ideas with rules fixed before the
+run and a stricter bar (t >= 3, because many ideas have now been tried):
+[D_LAB.md](D_LAB.md).
 
 **Honest limits, known before the first run:**
 

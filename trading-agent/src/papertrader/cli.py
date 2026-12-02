@@ -1825,6 +1825,55 @@ def d_swing(
     )
 
 
+@d_app.command("lab")
+def d_lab(
+    start: Annotated[
+        str, typer.Option(help="First day, YYYY-MM-DD (default: the development start).")
+    ] = "",
+    end: Annotated[
+        str, typer.Option(help="Last day, YYYY-MM-DD (default: the end of the check year).")
+    ] = "",
+    only: Annotated[
+        list[str] | None, typer.Option(help="Only these strategies (repeat); default: all.")
+    ] = None,
+) -> None:
+    """The strategy lab: the pre-registered strategies of docs/D_LAB.md and their verdicts."""
+    from datetime import date
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.backtest import HoldoutError
+    from papertrader.d.lab import STRATEGIES, lines, run_lab
+    from papertrader.d.store import Store
+    from papertrader.db.types import utcnow
+
+    settings, desk = get_settings(), get_config().desk
+    unknown = set(only or ()) - set(STRATEGIES)
+    if unknown:
+        raise _fail(f"unknown strategies: {', '.join(sorted(unknown))} (see docs/D_LAB.md)")
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
+    typer.echo("Strategy lab (docs/D_LAB.md) ...")
+    try:
+        result = run_lab(
+            Store(settings.d_store), desk, first, last, only=only or None, echo=typer.echo
+        )
+    except (HoldoutError, FileNotFoundError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
+    report = lines(result.trades, desk, result.start, result.end)
+    folder = settings.d_store / "backtests"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{utcnow():%Y%m%d-%H%M}"
+    result.trades.write_parquet(folder / f"{stamp}-lab-trades.parquet", compression="zstd")
+    (folder / f"{stamp}-lab-report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+    typer.echo("")
+    for line in report:
+        typer.echo(line)
+    typer.echo(f"\n(Trades and this report saved in {folder}.)")
+
+
 @d_app.command("costs")
 def d_costs(
     position_sek: Annotated[float, typer.Option(help="Avanza position size in SEK.")] = 5200.0,
