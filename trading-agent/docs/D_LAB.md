@@ -1,0 +1,61 @@
+# System D's strategy lab: rules fixed before testing
+
+After D2's day trades and the swing test failed (docs/D_RESEARCH.md), five research reviews
+(2 Dec 2026) agreed on where retail edges can still survive: trades that are nearly free
+(index funds at the official open or close) and event trades held for weeks, where costs
+are small next to the move. This file fixes every rule and the pass bar **before** any of
+these strategies is run on our data (it is committed first; the git history shows it).
+Nothing here may be tuned after seeing results; a changed rule is a new, separately
+counted test.
+
+## The pass bar (stricter than D2's: many tests have now been run)
+
+On the development years 2016-2023, net of costs:
+
+- at least 50 trades (or 60 months for the monthly portfolio);
+- mean net return per trade above 0 with **t >= 3.0** (Harvey, Liu and Zhu 2016: with many
+  tests, t = 2 is not enough); t >= 2 is reported as "promising", nothing more;
+- better than its random twin (the same instrument, direction and holding time on random
+  days of the same year, seeded);
+- positive in at least 5 of the 8 years, and positive in 2024 (the check year);
+- for long-only stock strategies: better than SPY over the same days.
+
+2025 onward stays sealed (opened once, at the very end, for what passed).
+
+## Costs
+
+- Official open or close (market-on-open / market-on-close, Alpaca "opg"/"cls"): half of
+  the half-spread for the instrument's liquidity (D1's spread tiers; SPY: 0.5 bp), plus the
+  SEC and FINRA fees on sells.
+- Any other time (e.g. 15:30): the half-spread, plus slippage (D1's cost model).
+- Avanza: index ideas are copied with Avanza Markets certificates (no courtage at 1,000 SEK
+  or more, no currency exchange); long stock trades pay about 1.0% a round trip
+  (courtage 0.25% and currency exchange 0.25%, each way), shown as "after Avanza".
+
+## The strategies (lab v1: data already downloaded)
+
+| Name | Rule | Source |
+|---|---|---|
+| `tlt_month_end` | Buy TLT at the close of the 5th-to-last trading day of each month; sell at the close of the last trading day | Hartley & Schwarz (Treasury index extension) |
+| `pension_pair` | At the close of the 5th-to-last trading day, SPY's return so far this month minus TLT's: if +2 points or more, own TLT and short SPY (equal dollars); if -2 points or less, the reverse; out at the last trading day's close | Harvey, Mazzoleni & Melone 2025; Etula et al. 2020 |
+| `overnight_selloff` | SPY, QQQ and IWM separately: if the 15:49 price is 1% or more below the day's open, buy at the close and sell at the next open (judged on the three together; every night is shown as a baseline) | Boyarchenko, Larsen & Whelan 2023 |
+| `rsi2` | SPY and QQQ: when RSI(2) of daily closes is below 10 and the close is above its 200-day average, buy at the close; sell at the first close above the 5-day average (no stop) | Connors |
+| `activist_13d` | An original SC 13D (a 5%+ stake with intent) on a stock in D's trade universe: buy at the first open after the filing; hold 60 trading days (20 and 120 shown). One per stock per 60 days | Brav, Jiang, Partnoy & Thomas 2008 |
+| `reversal_monthly` | At each month-end close, among liquid stocks ($5+, $20M+ a day): the 21-day return minus beta x SPY's, divided by its volatility (beta and volatility from the 252 days before). Own the 25 lowest (equal weight), leaving out stocks with an earnings release in those 21 days; a stock held stays while in the lowest 40%. Rebalance at the next month-end close; judged on its monthly return minus SPY's | Blitz et al. 2013; Da, Liu & Schaumburg 2014 |
+
+Cheap re-checks, shown but not expected to pass (weak or decayed in recent evidence):
+
+| Name | Rule |
+|---|---|
+| `turn_of_month` | Buy SPY at the last trading day's close, sell at the close of the 3rd trading day |
+| `gld_overnight` | GLD from every close to the next open |
+| `btc_night` | Bitcoin from 16:00 New York to 09:30 the next trading day (2021-2024; the cost of a spot-Bitcoin fund at the open and close, 2 bp a side) |
+
+## Next (lab v2, needs new free downloads)
+
+- `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or
+  directors within 10 trading days, $100k+ together, not routine (same month in each of
+  the 3 years before); buy at the next open, hold 21/42/63 days (SEC's quarterly Form 3/4/5
+  data sets).
+- `eod_reversal`: at 15:30, the liquid stocks that fell most since yesterday's close
+  (bottom fifth); buy, sell at the close (needs 15:30 prices for about 500 stocks).
