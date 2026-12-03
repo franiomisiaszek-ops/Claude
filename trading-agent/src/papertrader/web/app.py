@@ -78,7 +78,8 @@ MODE = "pt_mode"  # "avanza": the app opens on Match on Avanza (a display choice
 CAPITAL = "pt_sek"  # your Avanza money in SEK, remembered on this device
 TABS = (("today", "/", "Today"), ("compare", "/compare", "Compare"), ("trades", "/trades", "Trades"),
         ("planned", "/planned", "Planned"), ("more", "/more", "More"))  # fmt: skip
-MORE = (("/avanza", "Match on Avanza", "only the trades you copy on Avanza, in SEK"),
+MORE = (("/day", "Day trade helper", "live calls from D's day-trading setups, with the backtest's odds"),
+        ("/avanza", "Match on Avanza", "only the trades you copy on Avanza, in SEK"),
         ("/compare", "Compare A, B and C", "the experiment's charts and numbers"),
         ("/c", "C portfolio", "C's weekly plan, its backtest, its daily chart trades"),
         ("/decisions", "Decisions and reports", "the judge's ideas and every agent report with sources"),
@@ -131,6 +132,8 @@ class State:
     db_error: str | None = None
     compare_cache: tuple[float, Any] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    desk: Any = None  # system D's read-only view (the day-trading helper's page)
+    desk_at: float = 0.0
 
     @property
     def data_dir(self) -> Path:
@@ -157,6 +160,21 @@ class State:
                 except Exception as exc:  # the page explains it; the app keeps running
                     self.db_error = f"cannot reach the database ({type(exc).__name__})"
             return dict(self.views)
+
+    def get_desk(self) -> Any:
+        """System D's read-only connection, for the "Day trade" page (None until it is set up)."""
+        from papertrader.hub import open_views
+
+        with self.lock:
+            retry = self.desk is None and clock.monotonic() - self.desk_at > REFRESH_SECONDS
+            if retry or not self.desk_at:
+                self.desk_at = clock.monotonic()
+                try:
+                    found = open_views(self.settings, self.folder, read_only=True, systems=["D"])
+                    self.desk = found.get("D")
+                except Exception:  # the page says D is not set up
+                    self.desk = None
+            return self.desk
 
 
 def _templates() -> Jinja2Templates:
@@ -419,6 +437,15 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
     def build_more(request: Request, views: dict[str, Any]) -> dict[str, Any]:
         return {}
 
+    def build_day(request: Request, views: dict[str, Any]) -> dict[str, Any]:
+        from papertrader.web.day import day_desk
+
+        desk = state.get_desk()
+        return {
+            "desk": day_desk(desk, state.now()) if desk is not None else None,
+            "autorefresh": 60 if market_hours(state.now()) else 0,
+        }
+
     def build_avanza(request: Request, views: dict[str, Any]) -> dict[str, Any]:
         from papertrader.web.avanza import capital_from, match
 
@@ -626,6 +653,7 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
         Route("/jobs", page("more", "jobs.html", build_jobs)),
         Route("/settings", page("more", "settings.html", build_settings)),
         Route("/more", page("more", "more.html", build_more)),
+        Route("/day", page("more", "day.html", build_day)),
         Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]),
         Route("/confirm", confirm),

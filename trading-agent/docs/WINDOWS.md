@@ -433,3 +433,12 @@ next day's plan; at 15:35 your time it places the orders for what drifted. It is
 only: the machine did not pass its sealed 2025-2026 test (docs/D_LAB.md), so the plan shows
 no Avanza amounts. To switch it off, set `machine: enabled: false` under `desk`
 in `config/d.yaml` and update.
+
+**10. The day-trading helper.** Also nothing to do: from 15:36 your time on trading days it
+sends calls on Telegram [D] (at most 8 a day) and shows all of them in the app under
+More > Day trade helper, each with how sure it is (docs/D_HELPER.md). It never trades. To
+see every setup's odds:
+
+```
+docker compose exec app-d papertrader d odds
+```

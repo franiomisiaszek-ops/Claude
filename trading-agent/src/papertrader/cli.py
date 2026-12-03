@@ -1949,6 +1949,35 @@ def d_machine(
         typer.echo(line)
 
 
+@d_app.command("odds")
+def d_odds() -> None:
+    """How sure the day-trading helper is of each setup: the backtest's odds it shows with every call."""
+    import math
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.helper import NAMES, backtest_files, load_odds
+
+    settings, desk = get_settings(), get_config().desk
+    folder = settings.d_store / "backtests"
+    if not backtest_files(folder):
+        raise _fail("no D2 backtest saved yet: run `papertrader d backtest` first")
+    table = load_odds(folder, desk)
+
+    def r(x: float) -> str:
+        return "    -" if x != x or math.isinf(x) else f"{x:+.2f}"
+
+    typer.echo(
+        f"{'setup':<28}{'side':<7}{'trades':>7}{'won':>6}{'range':>10}{'avg R':>7}{'late':>7}{'2024':>7}  grade"
+    )
+    for (setup, side), o in sorted(table.items(), key=lambda kv: (kv[0][0], -kv[0][1])):
+        if side == 0:
+            continue
+        typer.echo(f"{NAMES.get(setup, setup):<28}{'long' if side == 1 else 'short':<7}{o.n:>7,}{o.win:>6.0%}"
+                   f"{f'{o.win_lo:.0%}-{o.win_hi:.0%}':>10}{r(o.avg_r):>7}{r(o.late_r):>7}{r(o.check_r):>7}  {o.grade()}")  # fmt: skip
+    typer.echo(f"\n2016-{desk.research.validation_year}, after US costs; 'late' = entered "
+               f"{desk.research.copy_delay} minutes late. From {sorted({o.source for o in table.values()})}.")  # fmt: skip
+
+
 @d_app.command("costs")
 def d_costs(
     position_sek: Annotated[float, typer.Option(help="Avanza position size in SEK.")] = 5200.0,

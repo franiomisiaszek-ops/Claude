@@ -144,7 +144,7 @@ def test_nothing_is_visible_without_logging_in(
 ) -> None:
     client = make_client(database_url, tmp_path)
     for path in ("/", "/compare", "/trades", "/planned", "/c", "/decisions", "/news", "/postmortems",
-                 "/agents", "/model", "/costs", "/jobs", "/settings", "/more", "/confirm?a=pause&s=A"):  # fmt: skip
+                 "/agents", "/model", "/costs", "/jobs", "/settings", "/more", "/day", "/confirm?a=pause&s=A"):  # fmt: skip
         response = client.get(path, follow_redirects=False)
         assert response.status_code == 303 and response.headers["location"].startswith("/login"), (
             path
@@ -301,7 +301,7 @@ def test_every_page_shows_the_three_systems(
     pages = {}
     for path in ("/", "/compare", "/trades", "/planned", "/c", "/decisions", "/decisions?s=B", "/news",
                  "/postmortems", "/agents", "/agents?s=B&w=30", "/model", "/costs", "/jobs?s=C&monitor=1",
-                 "/settings", "/more"):  # fmt: skip
+                 "/settings", "/more", "/day"):  # fmt: skip
         response = client.get(path)
         assert response.status_code == 200, path
         assert "could not be built" not in response.text, (path, response.text[:2000])
@@ -620,3 +620,36 @@ def test_top_ideas_message_lists_each_systems_ideas_with_avanza(systems: dict[st
         "C (weekly rules, no confidence %)" in text and "iShares Physical Gold ETC (SGLN)" in text
     )
     assert top_ideas_text({}, NOW) is None
+
+
+def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: Path) -> None:
+    from papertrader.d.models import DayCall, HelperDay
+
+    client = make_client(database_url, tmp_path)
+    log_in(client)
+    assert "not set up" in client.get("/day").text  # D is not provisioned yet
+    d_engine = make_system_engine(database_url, "D")
+    provision(d_engine, "D")
+    try:
+        day = NOW.astimezone(at_new_york(MONDAY, time(9, 0)).tzinfo).date()
+        signal = {"symbol": "NVDA", "setup": "gap_go", "m": 40, "side": 1, "entry": "next", "level": None,
+                  "stop": 118.0, "target": None, "target_r": 2.0, "profile": "PRO", "end_m": 388, "ref": 120.0,
+                  "stop_atr": None}  # fmt: skip
+        odds = {"grade": "LOW", "win": 0.48, "win_lo": 0.45, "win_hi": 0.51, "n": 1355, "avg_r": 0.02,
+                "late_r": -0.05, "avanza_r": -0.3, "verdict": "no proven edge: paper only",
+                "size": {"shares": 2, "position_sek": 2520.0}}  # fmt: skip
+        with make_session_factory(d_engine)() as db:
+            db.add(HelperDay(day=day, in_play=[{"symbol": "NVDA", "rvol": 4.2, "open": 119.5}],
+                             odds=[{"setup": "gap_go", "side": 1, "n": 1355, "win": 0.48, "avg_r": 0.02,
+                                    "late_r": -0.05, "check_r": 0.01, "grade": "LOW"}]))  # fmt: skip
+            db.add(DayCall(day=day, symbol="NVDA", setup="gap_go", signal=signal, atr=3.0, adv=5e9, odds=odds,
+                           alerted=True, status="scored", outcome={"r": -1.04, "avanza_r": -1.3, "reason": "stop"}))  # fmt: skip
+            db.commit()
+        client = make_client(database_url, tmp_path)  # a fresh app opens D
+        log_in(client)
+        page = client.get("/day").text
+        assert "NVDA" in page and "gap-and-go" in page and "LOW" in page and "1,355" in page
+        assert "no proven edge" in page.lower() and "Stocks in play" in page and "4.2x" in page
+        assert "1 calls, won 0%" in page  # the live record
+    finally:
+        d_engine.dispose()

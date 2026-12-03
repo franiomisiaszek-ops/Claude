@@ -32,7 +32,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from papertrader.config import DeskConfig
+from papertrader.config import DeskConfig, DeskResearch
 from papertrader.d import setups as S
 from papertrader.d.costs import worth_copying
 from papertrader.d.exits import Bars, Plan, Trade, crypto_cost, simulate, stock_cost
@@ -384,24 +384,13 @@ class Desk:
 
     def _plan(self, sig: dict[str, Any], atr: float, flat: int, *, delay: int = 0,
               target: float | None = None, fills: str = "path") -> Plan:  # fmt: skip
-        stop_entry = sig["entry"] == "stop"
-        profile = sig["profile"]
-        floor = (self.r.trail_risk_atr if profile == "TRAIL" else self.r.min_risk_atr) * atr
-        exit_m = (
-            LAST_BAR if profile == "OVERNIGHT" else flat if stop_entry else min(sig["end_m"], flat)
-        )
         next_open = (
-            self.next_open.get((sig["symbol"], sig["_day"])) if profile == "OVERNIGHT" else None
+            self.next_open.get((sig["symbol"], sig["_day"]))
+            if sig["profile"] == "OVERNIGHT"
+            else None
         )
-        return Plan(
-            side=int(sig["side"]), start_m=int(sig["m"]) + 1 + delay, profile=profile, exit_m=exit_m,
-            min_risk=floor, level=sig["level"] if stop_entry else None,
-            cancel_m=min(int(sig["end_m"]), flat) if stop_entry else None,
-            stop=None if sig["stop_atr"] is not None else sig["stop"],
-            stop_distance=sig["stop_atr"] * atr if sig["stop_atr"] is not None else None,
-            target=target if target is not None else sig["target"],
-            target_r=None if target is not None else sig["target_r"], next_open=next_open, fills=fills,
-        )  # fmt: skip
+        return plan_of(sig, atr, flat, self.r, delay=delay, target=target, fills=fills,
+                       next_open=next_open)  # fmt: skip
 
     def _twin(self, sig: dict[str, Any], base: Plan, rng: random.Random, frame: pl.DataFrame,
               atr: dict[str, float], flat: int, in_play: Sequence[str]) -> tuple[str, Plan, dict[str, Any]] | None:  # fmt: skip
@@ -467,6 +456,25 @@ class Desk:
             "label": label, "risk": trade.risk, "r_gross": r_gross, "cost_r": cost_r, "r": r_gross - cost_r,
             "avanza_ok": avanza,
         }  # fmt: skip
+
+
+def plan_of(sig: dict[str, Any], atr: float, flat: int, r: DeskResearch, *, delay: int = 0,
+            target: float | None = None, fills: str = "path", next_open: float | None = None) -> Plan:  # fmt: skip
+    """How a signal is traded (entry, stop, target, time stop), as the backtest does it; the
+    day-trading helper scores its live calls with the same function."""
+    stop_entry = sig["entry"] == "stop"
+    profile = sig["profile"]
+    floor = (r.trail_risk_atr if profile == "TRAIL" else r.min_risk_atr) * atr
+    exit_m = LAST_BAR if profile == "OVERNIGHT" else flat if stop_entry else min(sig["end_m"], flat)
+    return Plan(
+        side=int(sig["side"]), start_m=int(sig["m"]) + 1 + delay, profile=profile, exit_m=exit_m,
+        min_risk=floor, level=sig["level"] if stop_entry else None,
+        cancel_m=min(int(sig["end_m"]), flat) if stop_entry else None,
+        stop=None if sig["stop_atr"] is not None else sig["stop"],
+        stop_distance=sig["stop_atr"] * atr if sig["stop_atr"] is not None else None,
+        target=target if target is not None else sig["target"],
+        target_r=None if target is not None else sig["target_r"], next_open=next_open, fills=fills,
+    )  # fmt: skip
 
 
 # --------------------------------------------------------------------------- runs

@@ -65,7 +65,9 @@ def test_the_split_between_shared_and_own_tables() -> None:
                       "b_lesson_uses", "order_warnings"} and ({t.name for t in own_tables("C")} - names) == {
         "c_prices", "c_plans", "c_orders", "c_sleeve_plans", "c_backtests", "order_warnings"}  # fmt: skip
     assert ({t.name for t in own_tables("D")} - names) == {
+        "d_calls",
         "d_data_parts",
+        "d_helper_days",
         "d_machine_plans",
         "order_warnings",
     }

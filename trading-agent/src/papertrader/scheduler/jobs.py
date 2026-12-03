@@ -95,6 +95,9 @@ SPECS: tuple[JobSpec, ...] = (
     JobSpec("d_data", "system D: update and backfill its market history", lambda c: c.desk.data.nightly_time),
     JobSpec("d_plan", "system D: the machine's targets for the next trading day", lambda c: c.desk.machine.plan_time),
     JobSpec("d_trade", "system D: the machine's orders for what drifted", lambda c: c.desk.machine.trade_time),
+    JobSpec("d_helper", "system D: the day-trading helper's live calls (it never trades)", None,
+            every=lambda c: 1),
+    JobSpec("d_helper_score", "system D: how the helper's calls turned out", lambda c: c.desk.helper.score_time),
     JobSpec("reconcile_eod", "cancel unfilled orders, end-of-day summary", lambda c: c.schedule.reconcile_eod),
     JobSpec("resolve_outcomes", "score agent calls whose horizon has ended", lambda c: c.schedule.resolve_outcomes),
     JobSpec("weekly", "agent weights, retrain the model, lessons, weekly summary", lambda c: c.schedule.weekly_time, weekly=True),
@@ -104,7 +107,7 @@ BY_NAME = {spec.name: spec for spec in SPECS}
 # B reuses A's research and does not load market data; C and D have jobs of their own.
 B_ONLY = ("postmortems", "b_signals", "intraday", "fable_shadow", "warn_orders")
 C_ONLY = ("c_watch", "c_warn", "c_rebalance", "c_data", "c_sleeve", "c_plan")
-D_ONLY = ("d_data", "d_plan", "d_trade")
+D_ONLY = ("d_data", "d_plan", "d_trade", "d_helper", "d_helper_score")
 SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
     "A": tuple(spec.name for spec in SPECS if spec.name not in B_ONLY + C_ONLY + D_ONLY),
     "B": (
@@ -150,6 +153,8 @@ def specs_for(system: str, config: AppConfig | None = None) -> tuple[JobSpec, ..
         names.discard("c_sleeve")
     if config is not None and not config.telegram.warnings.enabled:
         names -= {"warn_orders", "c_warn"}
+    if config is not None and not config.desk.helper.enabled:
+        names -= {"d_helper", "d_helper_score"}
     return tuple(spec for spec in SPECS if spec.name in names)
 
 
@@ -841,6 +846,54 @@ class Jobs:
                 )
             except NotReady as exc:
                 raise JobSkipped(str(exc)) from exc
+
+    def _helper(self) -> Any:
+        """The helper's market data, on system D's own login (made once)."""
+        from papertrader.d.helper import AlpacaFeed
+
+        feed = getattr(self, "_helper_feed", None)
+        if feed is None:
+            key, secret = self.runtime.settings.alpaca_keys("D")
+            if not (key and secret):
+                raise JobSkipped("system D's Alpaca keys are not in .env yet")
+            feed = AlpacaFeed(key.get_secret_value(), secret.get_secret_value(),
+                              requests_per_minute=self.config.desk.data.requests_per_minute)  # fmt: skip
+            self._helper_feed = feed
+        return feed
+
+    def _helper_day(self) -> tuple[date, datetime]:
+        day = new_york_date(self.now())
+        trading = self.trading_day(day)
+        if trading is None:
+            raise JobSkipped("the market is closed today")
+        return day, trading.close
+
+    def job_d_helper(self) -> dict[str, Any]:
+        """The day-trading helper: new calls from D's setups, with the backtest's odds."""
+        from papertrader.d.helper import NotReady, run_minute
+        from papertrader.d.store import Store
+
+        desk = self.config.desk
+        if not desk.helper.enabled:
+            raise JobSkipped("the helper is switched off (desk.helper.enabled)")
+        day, closes = self._helper_day()
+        try:
+            return run_minute(self.sessions, Store(self.runtime.settings.d_store), desk, self._helper(),
+                              self.now(), day, closes)  # fmt: skip
+        except NotReady as exc:
+            raise JobSkipped(str(exc)) from exc
+
+    def job_d_helper_score(self) -> dict[str, Any]:
+        """After the close: how each of the helper's calls turned out (full market's bars)."""
+        from papertrader.d.helper import NotReady, score_day
+
+        if not self.config.desk.helper.enabled:
+            raise JobSkipped("the helper is switched off (desk.helper.enabled)")
+        day, closes = self._helper_day()
+        try:
+            return score_day(self.sessions, self.config.desk, self._helper(), day, closes)
+        except NotReady as exc:
+            raise JobSkipped(str(exc)) from exc
 
     # ------------------------------------------------------------------ system C
 

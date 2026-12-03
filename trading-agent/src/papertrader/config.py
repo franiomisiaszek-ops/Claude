@@ -931,6 +931,36 @@ class DeskMachine(_Strict):
     })  # fmt: skip
 
 
+HELPER_SETUPS: tuple[str, ...] = (
+    "orb5", "orb15", "orb30", "orb5_paper", "gap_go", "gap_fade", "first_pullback", "vwap_reclaim",
+    "vwap_reject", "failed_breakout", "hod_momentum", "rs_leader", "snap_back", "nr7_orb", "earnings_drift",
+)  # fmt: skip
+
+
+class DeskHelper(_Strict):
+    """The day-trading helper (papertrader.d.helper): live calls from D's stock setups, each
+    with the odds D2's backtest measured for it. It never places an order: you decide."""
+
+    enabled: bool = True
+    first_call: time = time(9, 36)  # New York: the stocks in play are picked at the first run
+    last_call: time = time(15, 45)
+    score_time: time = time(16, 20)  # outcomes, from the full market's bars (15+ minutes old)
+    setups: tuple[str, ...] = HELPER_SETUPS
+    telegram: bool = True  # fresh calls on Telegram [D] (the app page shows all of them)
+    max_alerts: int = Field(default=8, ge=0)  # Telegram calls a day
+    fresh_minutes: int = Field(default=2, ge=1)  # older signals (a missed minute) are only recorded
+    risk_per_trade: Fraction = 0.005  # of desk.avanza.capital_sek: the size shown with each call
+
+    @model_validator(mode="after")
+    def _sane(self) -> Self:
+        unknown = set(self.setups) - set(HELPER_SETUPS)
+        if unknown:
+            raise ValueError(f"desk.helper.setups: unknown setups {sorted(unknown)}")
+        if not self.first_call < self.last_call < self.score_time:
+            raise ValueError("desk.helper: first_call < last_call < score_time")
+        return self
+
+
 class DeskConfig(_Strict):
     """System D, "The Desk" (docs/D_RESEARCH.md): its data, research rules and costs."""
 
@@ -940,6 +970,7 @@ class DeskConfig(_Strict):
     swing: DeskSwing = DeskSwing()
     lab: DeskLab = DeskLab()
     machine: DeskMachine = DeskMachine()
+    helper: DeskHelper = DeskHelper()
     costs: DeskCosts = DeskCosts()
     avanza: DeskAvanza = DeskAvanza()
 

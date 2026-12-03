@@ -1,0 +1,222 @@
+"""System D's day-trading helper: honest odds, live calls minute by minute, the scoring."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator, Sequence
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from papertrader.config import DeskConfig
+from papertrader.d.backtest import TRADE_SCHEMA, plan_of, trade_minutes, window_of
+from papertrader.d.exits import Bars, simulate
+from papertrader.d.features import session
+from papertrader.d.helper import (
+    NotReady,
+    Odds,
+    call_text,
+    choose,
+    how_sure,
+    load_odds,
+    record,
+    run_minute,
+    score_day,
+    signals_now,
+    size_for,
+    today_context,
+    wilson,
+)
+from papertrader.d.models import DayCall, DBase, HelperDay
+from papertrader.d.store import Store
+from papertrader.db import models as m
+from papertrader.db.base import Base
+from papertrader.db.session import make_session_factory
+from papertrader.ingest.timeutil import at_new_york
+
+from .synthetic import DAYS, build, desk
+
+DAY = date(2024, 1, 31)
+CLOSE = at_new_york(DAY, time(16, 0))
+NEWS: dict[str, object] = {
+    "symbol": pl.String,
+    "created_at": pl.Datetime("us", "UTC"),
+    "headline": pl.String,
+}
+
+
+class Feed:
+    """The stored minute days, served as the live feed would: IEX volume (3% of the market)
+    unless the full market is asked for, and never a bar after `end`."""
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+
+    def bars(self, symbols: Sequence[str], start: datetime, end: datetime, *,
+             full_market: bool = False) -> pl.DataFrame:  # fmt: skip
+        day = start.astimezone(CLOSE.tzinfo).date()
+        frame = self.store.read("full", day.isoformat()).filter(
+            pl.col("symbol").is_in(list(symbols)) & (pl.col("ts") >= start) & (pl.col("ts") <= end)
+        )
+        return frame if full_market else frame.with_columns(pl.col("volume") * 0.03)
+
+    def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> pl.DataFrame:
+        return pl.DataFrame(schema=NEWS)
+
+
+def trades(rows: list[tuple[str, int, int, str, float]]) -> pl.DataFrame:
+    """Backtest trades from (setup, side, year, variant, r)."""
+    out = [
+        {"day": date(year, 3, 1), "year": year, "setup": setup, "symbol": "X", "variant": variant, "side": side,
+         "signal_m": 20, "window": "trade", "entry_m": 21, "entry": 10.0, "exit_m": 50, "exit": 10.0,
+         "reason": "time", "label": 0, "risk": 0.1, "r_gross": r + 0.05, "cost_r": 0.05, "r": r, "avanza_ok": True}
+        for setup, side, year, variant, r in rows
+    ]  # fmt: skip
+    return pl.DataFrame(out, schema=TRADE_SCHEMA)
+
+
+def coin(setup: str, side: int, n: int, wins: int, *, years: Sequence[int] = (2023,),
+         late: float = 0.1, twin: float = -0.2) -> list[tuple[str, int, int, str, float]]:  # fmt: skip
+    rows = [
+        (setup, side, years[i % len(years)], "signal", 1.0 if i < wins else -1.0) for i in range(n)
+    ]
+    rows += [(setup, side, years[i % len(years)], "late3", late) for i in range(n)]
+    rows += [(setup, side, years[i % len(years)], "random", twin) for i in range(n)]
+    return rows
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory: pytest.TempPathFactory) -> Store:
+    built = build(tmp_path_factory.mktemp("helper"))
+    folder = built.root / "backtests"
+    folder.mkdir()
+    trades(coin("orb15", 1, 60, 27) + coin("orb15", -1, 60, 27) + coin("gap_fade", 1, 40, 22)
+           + coin("gap_fade", -1, 40, 16)).write_parquet(folder / "20261201-1200-trades.parquet")  # fmt: skip
+    return built
+
+
+@pytest.fixture
+def sessions(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
+    engine = create_engine(f"sqlite:///{tmp_path / 'd.db'}")
+    Base.metadata.create_all(engine)
+    DBase.metadata.create_all(engine)
+    yield make_session_factory(engine)
+    engine.dispose()
+
+
+# --------------------------------------------------------------------------- the odds
+
+
+def test_the_odds_come_from_the_newest_d2_backtest(tmp_path: Path) -> None:
+    cfg = DeskConfig()
+    eight = list(range(2016, 2025))
+    trades(coin("orb5", 1, 50, 10)).write_parquet(tmp_path / "20261101-0900-trades.parquet")
+    trades(coin("gap_go", 1, 100, 60) + coin("gap_go", -1, 30, 12) + coin("vwap_reclaim", 1, 450, 300, years=eight)
+           ).write_parquet(tmp_path / "20261201-0900-trades.parquet")  # fmt: skip
+    trades(coin("gap_go", 1, 100, 100)).write_parquet(
+        tmp_path / "20261202-0900-swing-trades.parquet"
+    )  # not D2
+    table = load_odds(tmp_path, cfg)
+    long = table[("gap_go", 1)]
+    assert long.n == 100 and long.win == pytest.approx(0.6) and long.avg_r == pytest.approx(0.2)
+    assert long.win_lo < 0.6 < long.win_hi and long.late_r == pytest.approx(0.1)
+    assert long.grade() == "MEDIUM" and not long.gate  # positive and t >= 2, but under 300 trades
+    assert table[("gap_go", -1)].grade() == "LOW" and table[("gap_go", 0)].n == 130
+    assert table[("orb5", 1)].source.startswith("20261101")  # only the older file has it
+    proven = table[("vwap_reclaim", 1)]
+    assert (
+        proven.gate and proven.grade() == "HIGH"
+    )  # 450 trades, +0.33R, every year, beats its twin
+    lo, hi = wilson(0.5, 400)
+    assert lo == pytest.approx(0.459, abs=0.002) and hi == pytest.approx(0.541, abs=0.002)
+
+
+def test_the_size_and_what_avanza_costs() -> None:
+    cfg = DeskConfig()
+    size = size_for(100.0, 98.0, cfg)  # 2% risk: 52.5 SEK at risk, 2 shares of a $100 stock
+    assert size["shares"] == 2 and size["position_sek"] == pytest.approx(2100)
+    assert size["avanza_cost_r"] == pytest.approx((21 + 10.5) / 42)  # courtage minimum + exchange
+    odds = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 0.2, 0.25, 0.1, -0.2, 0.1, 2.0, False, "f")
+    long = how_sure(odds, 1, size)
+    assert long["avanza_r"] == pytest.approx(0.2 - 0.75) and long["grade"] == "MEDIUM"
+    assert how_sure(odds, -1, size)["avanza_r"] is None
+    assert how_sure(None, 1, size)["grade"] == "UNKNOWN"
+
+
+# --------------------------------------------------------------------------- live
+
+
+def test_the_stocks_in_play_from_the_live_feed(store: Store) -> None:
+    cfg, feed = desk(), Feed(store)
+    opens = at_new_york(DAY, time(9, 30))
+    scan = store.read("open", DAY.isoformat())["symbol"].unique().to_list()
+    chosen = choose(store, cfg, DAY, feed.bars(scan, opens, opens + timedelta(minutes=5)))
+    assert 0 < chosen.height <= cfg.research.in_play and chosen["open"].null_count() == 0
+    assert not set(chosen["symbol"]) & {"SPY", "QQQ", "GLD"}  # funds are never stocks in play
+    with pytest.raises(NotReady, match="fewer than 5"):
+        choose(store, cfg, DAYS[2], feed.bars(scan, opens, opens + timedelta(minutes=5)))
+
+
+def test_calls_minute_by_minute(store: Store, sessions: sessionmaker[Session]) -> None:
+    cfg, feed = desk(), Feed(store)
+    with pytest.raises(NotReady, match="before the first call"):
+        run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(9, 33)), DAY, CLOSE)
+    early = at_new_york(DAY, time(10, 0))
+    first = run_minute(sessions, store, cfg, feed, early, DAY, CLOSE)
+    assert first["calls"] > 0
+    assert run_minute(sessions, store, cfg, feed, early, DAY, CLOSE)["calls"] == 0  # no repeats
+    late = at_new_york(DAY, time(15, 45))
+    run_minute(sessions, store, cfg, feed, late, DAY, CLOSE)
+    with sessions() as db:
+        calls = db.scalars(select(DayCall)).all()
+        day = db.scalars(select(HelperDay)).one()
+        notes = db.scalars(select(m.Notification)).all()
+    in_play = [r["symbol"] for r in day.in_play]
+    context = today_context(store, cfg, DAY, {r["symbol"]: r["open"] for r in day.in_play})
+    whole, _ = signals_now(store, cfg, feed, DAY, late, in_play, context, CLOSE)
+    windows = trade_minutes(cfg)
+    expected = {
+        (s["symbol"], s["setup"]): s
+        for s in whole.to_dicts()
+        if window_of(s["m"], windows) == "trade"
+    }
+    assert {(c.symbol, c.setup) for c in calls} == set(expected)  # every signal, once
+    for c in calls:  # a call made at 10:00 is the same signal the whole day shows (causal)
+        assert c.signal["m"] == expected[(c.symbol, c.setup)]["m"]
+        assert c.signal["stop"] == pytest.approx(expected[(c.symbol, c.setup)]["stop"])
+    fresh = {28, 29, 373, 374}  # the last two finished bars at 10:00 and at 15:45
+    assert all(
+        c.signal["m"] in fresh for c in calls if c.alerted
+    )  # older signals: recorded, not sent
+    assert len(notes) == sum(c.alerted for c in calls) <= cfg.helper.max_alerts
+    assert all("How sure" in n.text and n.kind == "d_helper" for n in notes)
+    orb = next(c for c in calls if c.setup == "orb15")
+    assert orb.odds["grade"] == "LOW" and orb.odds["n"] == 60  # 45% wins, losing: LOW
+    text = call_text(orb, cfg)
+    assert "How sure: LOW" in text and "no proven edge" in text
+
+
+def test_scoring_after_the_close(store: Store, sessions: sessionmaker[Session]) -> None:
+    cfg, feed = desk(), Feed(store)
+    run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(15, 45)), DAY, CLOSE)
+    result = score_day(sessions, cfg, feed, DAY, CLOSE)
+    with sessions() as db:
+        calls = db.scalars(select(DayCall)).all()
+        assert {c.status for c in calls} <= {"scored", "no_fill"} and result["scored"] > 0
+        full = session(store.read("full", DAY.isoformat()), DAY, CLOSE)
+        for c in calls:
+            if c.status != "scored" or c.outcome is None:
+                continue
+            bars = Bars.of(full.filter(pl.col("symbol") == c.symbol))
+            trade = simulate(bars, plan_of(c.signal, c.atr, 388, cfg.research))
+            assert trade is not None and c.outcome["r_gross"] == pytest.approx(trade.r_gross)
+        rec = record(db)
+        assert rec["n"] == result["scored"] and math.isfinite(rec["avg_r"])
+        assert "Record so far" in db.scalars(select(m.Notification).where(
+            m.Notification.dedup_key == f"d-helper-day:{DAY}")).one().text  # fmt: skip
+    with pytest.raises(NotReady, match="no calls"):
+        score_day(sessions, cfg, feed, DAY, CLOSE)  # once

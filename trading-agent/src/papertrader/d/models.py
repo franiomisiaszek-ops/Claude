@@ -56,3 +56,42 @@ class MachinePlan(DBase):
     status: Mapped[str] = mapped_column(String(16), default="planned")  # planned | done | skipped
     orders: Mapped[list[Any]] = mapped_column(JSON, default=list)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class HelperDay(DBase):
+    """The helper's day (papertrader.d.helper): the stocks in play it picked at the open."""
+
+    __tablename__ = "d_helper_days"
+    __table_args__ = (UniqueConstraint("day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    made_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    in_play: Mapped[list[Any]] = mapped_column(JSON)  # [{"symbol", "rvol"}], best first
+    odds: Mapped[list[Any]] = mapped_column(JSON, default=list)  # the backtest's odds it used
+    note: Mapped[str | None] = mapped_column(Text)
+
+
+class DayCall(DBase):
+    """One call of the day-trading helper: a setup that fired live, its odds when it was
+    made, and (after the close) how it would have turned out."""
+
+    __tablename__ = "d_calls"
+    __table_args__ = (UniqueConstraint("day", "symbol", "setup"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    made_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    symbol: Mapped[str] = mapped_column(String(16))
+    setup: Mapped[str] = mapped_column(String(32))
+    signal: Mapped[dict[str, Any]] = mapped_column(
+        JSON
+    )  # the detector's row, as the backtest sees it
+    atr: Mapped[float] = mapped_column(Float)
+    adv: Mapped[float] = mapped_column(Float, default=0.0)
+    odds: Mapped[dict[str, Any]] = mapped_column(JSON)  # what the backtest says, and the size
+    alerted: Mapped[bool] = mapped_column(default=False)
+    status: Mapped[str] = mapped_column(
+        String(16), default="open"
+    )  # open | scored | no_fill | no_data
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSON)
