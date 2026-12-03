@@ -924,6 +924,7 @@ class DeskMachine(_Strict):
     cash_fund: str = "SGOV"  # idle money in T-bills
     short_vol_fund: str = "SVXY"
     long_vol_fund: str = "VIXY"
+    avanza_copy: bool = False  # off: the machine failed its sealed 2025-2026 test (docs/D_LAB.md)
     avanza_crypto: dict[str, str] = Field(default_factory=lambda: {
         "BTC/USD": "a low-fee Bitcoin ETP (21Shares Bitcoin Core CBTC, or Virtune Bitcoin Prime)",
         "ETH/USD": "an Ether ETP (21Shares Ethereum Core Staking ETHC)",

@@ -123,6 +123,25 @@ and the same choice of sleeves on through the sealed years to the last day with 
 and records the opening with a fingerprint of the rules (`meta/holdout.json`); any later
 opening says so. Improvements made after this are judged on 2016-2024 and on paper only.
 
+**The holdout (opened 3 Dec 2026, 2025-01-01 to 2026-12-02): the machine did not hold up.**
+
+| | CAGR | vol | Sharpe | worst |
+|---|---|---|---|---|
+| machine | +1.6% | 6.7% | -0.32 | -7.7% |
+| SPY | +12.4% | 17.7% | 0.53 | -19.0% |
+| 60/40 | +7.5% | 10.9% | 0.36 | -11.0% |
+| `vol_gated` | -2.5% | 28.9% | -0.08 | -25.6% |
+| `crypto_trend` | +1.8% | 10.0% | -0.16 | -12.3% |
+
+By year: 2025 +5.4%, 2026 (to 2 Dec) -2.3%. It earned less than T-bills. With about two
+years of data the Sharpe ratio is known only to about +/-0.7 to 1.0, so the result does not
+prove there is no premium, but it is far below the backtest's 1.25 (a true 1.25 gives a
+result this bad about 5% of the time; a true 0.7, about 10%; a true 0, about 33%). Reading: the 2016-2024 numbers were
+flattered by choosing, among many tested ideas, the two that looked best there. Verdict:
+**no real money**. The machine stays on D's paper account unchanged, as a free forward
+test; its Telegram plan no longer shows Avanza amounts (`desk.machine.avanza_copy: false`).
+The holdout is spent: nothing can be tested on 2025-2026 again.
+
 ## The machine on paper (from 3 Dec 2026)
 
 `papertrader.d.live` runs the machine on D's own Alpaca paper account with the
@@ -130,9 +149,9 @@ backtest's own functions, so live and backtest cannot drift apart:
 
 - **21:30 New York, trading days** (`d_plan`): refresh the free data, add the latest
   Bitcoin/Ether closes from Alpaca, recompute the machine, store the next trading day's
-  targets (each holding's share of the account) and send the plan on Telegram [D], with
-  Avanza amounts for the crypto part (low-fee ETPs: 21Shares CBTC or Virtune Bitcoin
-  Prime; 21Shares ETHC). The volatility part has no Avanza equivalent.
+  targets (each holding's share of the account) and send the plan on Telegram [D]. Avanza
+  amounts for the crypto part (low-fee ETPs: 21Shares CBTC or Virtune Bitcoin Prime;
+  21Shares ETHC) only with `desk.machine.avanza_copy: true`, off since the holdout.
 - **09:35 New York, trading days** (`d_trade`): orders only for holdings that drifted 20%
   or more (and by at least $50), sells first: SVXY / VIXY / SGOV with limit orders 0.5%
   through the last price, BTC/ETH with market orders. Respects the pause switch.

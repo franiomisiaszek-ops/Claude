@@ -4,7 +4,7 @@
   data): refresh the free data, add the latest Bitcoin and Ether closes from Alpaca,
   recompute the machine with the backtest's own functions (papertrader.d.machine), and
   store tomorrow's targets: each holding's share of the account. The plan goes out on
-  Telegram ([D]) with the Avanza amounts for the crypto part.
+  Telegram ([D]); Avanza amounts for the crypto part only if `avanza_copy` is on.
 * Every trading day at desk.machine.trade_time (09:35): orders for what drifted from the
   plan, sells first: the volatility funds and T-bills with limit orders, the coins with
   market orders.
@@ -196,7 +196,10 @@ def plan_text(t: Targets, cfg: DeskConfig, avanza_sek: float) -> str:
     lines.append(f"Risk level {t.details.get('level', 1.0):.0%}"
                  + (f"; sleeves under review: {', '.join(alarms)}" if alarms else "; no sleeve alarms"))  # fmt: skip
     coins = [(pair, w) for pair, w in t.weights.items() if pair in COINS.values()]
-    if coins:
+    if not m.avanza_copy:
+        lines.append("Paper only: the machine did not pass its sealed 2025-2026 test. "
+                     "Nothing here is meant for Avanza.")  # fmt: skip
+    elif coins:
         amounts = "; ".join(
             f"{m.avanza_crypto.get(pair, pair)}: about {w * avanza_sek:,.0f} SEK"
             for pair, w in coins

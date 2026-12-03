@@ -15,7 +15,15 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from papertrader.config import DeskMachine
-from papertrader.d.live import COINS, NotReady, make_plan, orders_for, plan_targets, trade
+from papertrader.d.live import (
+    COINS,
+    NotReady,
+    make_plan,
+    orders_for,
+    plan_targets,
+    plan_text,
+    trade,
+)
 from papertrader.d.machine import Machine, combine
 from papertrader.d.models import DBase, MachinePlan
 from papertrader.d.store import Store
@@ -79,6 +87,12 @@ def test_the_plan_is_stored_and_announced(store: Store, sessions: sessionmaker[S
         assert plan.trade_day == TRADE_DAY and plan.status == "planned" and plan.targets
         note = session.scalars(select(m.Notification)).one()
     assert "THE MACHINE" in note.text and "Holdings:" in note.text and "Risk level" in note.text
+    assert (
+        "Paper only" in note.text and "SEK" not in note.text
+    )  # no Avanza amounts after the holdout
+    copy = desk().model_copy(update={"machine": DeskMachine(avanza_copy=True)})
+    targets = plan_targets(store, copy, TODAY, TRADE_DAY)
+    assert "Paper only" not in plan_text(targets, copy, 10_500)
     make_plan(sessions, store, desk(), TODAY, TRADE_DAY)  # run twice: one plan, one message
     with sessions() as session:
         assert len(session.scalars(select(MachinePlan)).all()) == 1

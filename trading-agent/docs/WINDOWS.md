@@ -429,6 +429,7 @@ docker compose exec app-d papertrader d machine
 
 **9. The machine on paper.** Nothing to do: after the update it runs by itself on D's
 paper account. Each trading night (03:30 your time) a [D] message on Telegram shows the
-next day's plan, with the Avanza amounts for the crypto part; at 15:35 your time it places
-the orders for what drifted. To switch it off, set `machine: enabled: false` under `desk`
+next day's plan; at 15:35 your time it places the orders for what drifted. It is paper
+only: the machine did not pass its sealed 2025-2026 test (docs/D_LAB.md), so the plan shows
+no Avanza amounts. To switch it off, set `machine: enabled: false` under `desk`
 in `config/d.yaml` and update.
