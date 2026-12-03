@@ -71,7 +71,40 @@ docker compose exec app-d papertrader d lab --only rsi2       # one strategy
 
 The report and every trade are saved under `D_DATA_DIR/backtests/` (`*-lab-*`).
 
-## Next (lab v2, needs new free downloads)
+## Lab v2: premium sleeves and the machine (fixed 3 Dec 2026, before any test)
+
+A second round of five research reviews (volatility premia, leveraged trend, crypto,
+structural edges, combining edges) found the most robust remaining sources of return are
+risk premia harvested with rules that avoid their crashes, combined into one portfolio
+with a fixed risk budget. These are not "free money": each earns a premium for a risk,
+so each is judged against simply holding that risk.
+
+**Data (free, downloaded once, then nightly):** Cboe VIX and VIX3M daily closes; FRED
+3-month T-bill rate (DTB3); Binance's public daily BTC/USDT and ETH/USDT bars (from
+August 2017). Fund prices from D's daily bars (SPY, SSO, VIXY, SVXY).
+
+| Sleeve | Rule | Benchmark | Source |
+|---|---|---|---|
+| `cash` | Idle money earns the 3-month T-bill rate (SGOV/BIL on Alpaca) | - | - |
+| `spy_trend_2x` | At 15:49 each day: SPY above its 200-day average of closes (that minute's price as today's) -> hold 2x the S&P 500 (SSO) from the close; below -> T-bills. Also shown: the same at 1x and 1.5x | SPY held | Gayed & Bilello 2016; Faber 2007 |
+| `vol_gated` | After each close: R = VIX / VIX3M, eVRP = VIX - 100 x sqrt(252) x stdev(SPY's last 10 daily returns). R < 1 and eVRP > 0 -> short volatility (-0.5x VIXY, as SVXY) from the next open to the next open; R > 1 and eVRP < 0 -> long volatility (+0.5x VIXY); otherwise T-bills | -0.5x VIXY always held | Zarattini, Aziz & Mele 2025; Simon & Campasano 2014 |
+| `crypto_trend` | BTC and ETH, each half the sleeve's risk. For each lookback N in 20, 30, 60, 90, 150, 250, 360 days: in when the close is the highest of N closes, out when it falls below a trailing stop (the higher of the last stop and the middle of the N-day high-low range); signal = the average. Weight = signal x 25% / its 90-day volatility, at most 100%; rebalanced when the signal changes or the weight is 20% off. Costs 0.25% a side | BTC/ETH 50/50 held | Zarattini, Pagani & Barbon 2025 |
+
+**A premium sleeve passes** if on 2016-2023 (crypto: 2018-2023): its Sharpe ratio over
+T-bills is 0.4 or more and at least its benchmark's; its worst drawdown is at most 60% of
+the benchmark's (`vol_gated`: at most 35% in absolute terms); and 2024 is positive.
+
+**The machine** (`papertrader d machine`): the daily returns of every sleeve that passed
+here or in lab v1, each scaled to the same risk (its 60-day volatility, at most 2x), then
+the whole scaled to 10% yearly volatility (at most 1.5x gross); idle money in T-bills;
+`vol_gated` at most 25% of the capital. Drawdown ladder from the high-water mark: risk
+100% while the drop is under 8%, 75% to 12%, 50% to 16%, 25% beyond (one step back up
+for every 4% recovered). Kill rule per sleeve: its risk is halved after a one-sided CUSUM
+alarm on its volatility-scaled returns (reference: half its expected Sharpe), and it is
+switched off at a second alarm. Reported against SPY and 60/40 (SPY/IEF): yearly return,
+Sharpe, worst drawdown, worst year.
+
+## Next (lab v3, needs new free downloads)
 
 - `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or
   directors within 10 trading days, $100k+ together, not routine (same month in each of
