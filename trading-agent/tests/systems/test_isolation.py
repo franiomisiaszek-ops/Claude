@@ -64,7 +64,11 @@ def test_the_split_between_shared_and_own_tables() -> None:
                       "b_backtests", "b_intraday_plans", "b_postmortems",
                       "b_lesson_uses", "order_warnings"} and ({t.name for t in own_tables("C")} - names) == {
         "c_prices", "c_plans", "c_orders", "c_sleeve_plans", "c_backtests", "order_warnings"}  # fmt: skip
-    assert ({t.name for t in own_tables("D")} - names) == {"d_data_parts", "order_warnings"}
+    assert ({t.name for t in own_tables("D")} - names) == {
+        "d_data_parts",
+        "d_machine_plans",
+        "order_warnings",
+    }
     assert check_system("b") == "B" and check_system("d") == "D"
     with pytest.raises(UnknownSystemError):
         check_system("E")
