@@ -104,6 +104,13 @@ def spy_trend(prices: Prices, every: Sequence[date], late: dict[tuple[str, date]
     return pl.DataFrame(rows, schema=SERIES_SCHEMA)
 
 
+def vol_signal(vix: float, vix3m: float, spy_returns: Sequence[float]) -> int:
+    """-1 short volatility, +1 long, 0 T-bills, from the closes of one day (docs/D_LAB.md)."""
+    realized = float(np.std(spy_returns[-10:], ddof=1)) * math.sqrt(252) * 100
+    premium, ratio = vix - realized, vix / vix3m
+    return -1 if ratio < 1 and premium > 0 else 1 if ratio > 1 and premium < 0 else 0
+
+
 def vol_gated(prices: Prices, every: Sequence[date], vix: pl.DataFrame, rates: dict[date, float],
               cfg: DeskConfig) -> pl.DataFrame:  # fmt: skip
     """The gated volatility premium: short (-0.5x VIXY, as SVXY) while the curve is calm and
@@ -119,10 +126,7 @@ def vol_gated(prices: Prices, every: Sequence[date], vix: pl.DataFrame, rates: d
             spy_returns.append(r)
         if d not in levels or len(spy_returns) < 10:
             continue
-        v, v3 = levels[d]
-        realized = float(np.std(spy_returns[-10:], ddof=1)) * math.sqrt(252) * 100
-        premium, ratio = v - realized, v / v3
-        new_state = -1 if ratio < 1 and premium > 0 else 1 if ratio > 1 and premium < 0 else 0
+        new_state = vol_signal(*levels[d], spy_returns[-10:])
         a, b = every[k + 1], every[k + 2]
         move = prices.change("VIXY", a, OPEN, b, OPEN)
         if move is None:
@@ -160,6 +164,22 @@ def donchian_signal(closes: Sequence[float]) -> list[float]:
     return [float(total[t] / counted[t]) if counted[t] else 0.0 for t in range(n)]
 
 
+def crypto_holding(closes: Sequence[float]) -> list[float]:
+    """The share of one coin's half of the sleeve held after each close (docs/D_LAB.md):
+    the signal x 25% / 90-day volatility, at most 100%, changed when the signal changes or
+    the target is 20% away."""
+    signal = donchian_signal(closes)
+    logs = np.diff(np.log(closes))
+    out, held = [0.0] * len(closes), 0.0
+    for t in range(90, len(closes)):
+        vol = float(np.std(logs[t - 90 : t], ddof=1)) * math.sqrt(365)
+        target = min(1.0, signal[t] * 0.25 / vol) if vol > 0 else 0.0
+        if signal[t] != signal[t - 1] or abs(target - held) > 0.2 * max(target, 1e-9):
+            held = target
+        out[t] = held
+    return out
+
+
 def crypto_trend(crypto: pl.DataFrame, rates: dict[date, float]) -> pl.DataFrame:
     """BTC and ETH trend, each at most 100% and sized to 25% volatility, half the sleeve each;
     calendar days (crypto trades every day)."""
@@ -169,18 +189,11 @@ def crypto_trend(crypto: pl.DataFrame, rates: dict[date, float]) -> pl.DataFrame
         if g.height < 120:
             continue
         days, closes = g["day"].to_list(), g["close"].to_list()
-        signal = donchian_signal(closes)
-        logs = np.diff(np.log(closes))
-        held = 0.0
+        holding = crypto_holding(closes)
         rows = []
         for t in range(90, len(days) - 1):
-            vol = float(np.std(logs[t - 90 : t], ddof=1)) * math.sqrt(365)
-            target = min(1.0, signal[t] * 0.25 / vol) if vol > 0 else 0.0
-            changed = signal[t] != signal[t - 1]
-            moved = abs(target - held) > 0.2 * max(target, 1e-9)
-            new = target if changed or moved else held
-            cost = abs(new - held) * CRYPTO_SIDE
-            held = new
+            held = holding[t]
+            cost = abs(held - holding[t - 1]) * CRYPTO_SIDE
             rf = rates.get(days[t + 1], rates.get(days[t], 0.0)) / 365
             step = closes[t + 1] / closes[t] - 1
             rows.append({"day": days[t + 1], f"r_{symbol}": held * step + (1 - held) * rf - cost,
@@ -270,63 +283,93 @@ def judge_sleeve(
 # --------------------------------------------------------------------------- the machine
 
 
-def combine(
-    sleeves: dict[str, pl.DataFrame], days: Sequence[date], rates: dict[date, float]
-) -> pl.DataFrame:
-    """The machine's daily return (docs/D_LAB.md): equal risk, 10% volatility, drawdown
-    ladder, CUSUM kill rule. Every scale uses only returns before the day it applies to."""
-    names = sorted(sleeves)
-    frame = pl.DataFrame({"day": list(days)}, schema={"day": pl.Date})
-    for n in names:
-        frame = frame.join(sleeves[n].select("day", pl.col("r").alias(n)), on="day", how="left")
-    frame = frame.with_columns(pl.Series("rf", [rates.get(d, 0.0) / 252 for d in days]))
-    rows: list[dict[str, Any]] = []
-    history: dict[str, list[float]] = {n: [] for n in names}  # excess returns
-    blend: list[float] = []  # the equal-risk mix before the whole is scaled
-    cusum, alarms = dict.fromkeys(names, 0.0), dict.fromkeys(names, 0)
-    wealth = peak = 1.0
-    for row in frame.iter_rows(named=True):
-        rf = row["rf"]
-        live = [n for n in names if row[n] is not None and alarms[n] < 2 and len(history[n]) >= 60]
+class Machine:
+    """The machine's rules (docs/D_LAB.md) as a state that walks day by day: equal risk,
+    10% volatility, the drawdown ladder, the CUSUM kill rule. `weights()` uses only the
+    days already stepped through, so the live desk asks it for tomorrow's weights."""
+
+    def __init__(self, names: Sequence[str]) -> None:
+        self.names = sorted(names)
+        self.history: dict[str, list[float]] = {n: [] for n in self.names}  # excess returns
+        self.blend: list[float] = []  # the equal-risk mix before the whole is scaled
+        self.cusum = dict.fromkeys(self.names, 0.0)
+        self.alarms = dict.fromkeys(self.names, 0)
+        self.wealth = self.peak = 1.0
+
+    def level(self) -> float:
+        drop = 1 - self.wealth / self.peak  # the ladder steps back up as the drop shrinks
+        return next(share for limit, share in LADDER if drop < limit)
+
+    def weights(
+        self, available: Iterable[str] | None = None
+    ) -> tuple[dict[str, float], dict[str, float]]:
+        """(weights, base): each sleeve's share of the capital, and before whole-scaling."""
+        usable = set(self.names if available is None else available)
+        live = [
+            n
+            for n in self.names
+            if n in usable and self.alarms[n] < 2 and len(self.history[n]) >= 60
+        ]
         base: dict[str, float] = {}
         for n in live:
-            vol = float(np.std(history[n][-60:], ddof=1)) * math.sqrt(252)
+            vol = float(np.std(self.history[n][-60:], ddof=1)) * math.sqrt(252)
             unit = (
                 min(SLEEVE_CAP, MACHINE_VOL / vol) if vol > 0 else 0.0
             )  # this sleeve at 10% volatility
-            base[n] = unit / len(live) * (0.5 if alarms[n] == 1 else 1.0)
-        if len(blend) >= 60:
-            vol = float(np.std(blend[-60:], ddof=1)) * math.sqrt(252)
+            base[n] = unit / len(live) * (0.5 if self.alarms[n] == 1 else 1.0)
+        whole = 1.0
+        if len(self.blend) >= 60:
+            vol = float(np.std(self.blend[-60:], ddof=1)) * math.sqrt(252)
             whole = MACHINE_VOL / vol if vol > 0 else 1.0
-        else:
-            whole = 1.0
-        drop = 1 - wealth / peak  # the ladder steps back up as the drop shrinks (4% steps)
-        level = next(share for limit, share in LADDER if drop < limit)
+        level = self.level()
         weights = {n: w * whole * level for n, w in base.items()}
         if "vol_gated" in weights:
             weights["vol_gated"] = min(weights["vol_gated"], VOL_CAP)
         gross = sum(weights.values())
         if gross > GROSS_CAP:
             weights = {n: w * GROSS_CAP / gross for n, w in weights.items()}
-            gross = GROSS_CAP
-        excess = sum(w * (row[n] - rf) for n, w in weights.items())
+        return weights, base
+
+    def step(self, returns: dict[str, float | None], rf: float) -> dict[str, float]:
+        """One day: the weights from the days before, that day's return, then learning it."""
+        weights, base = self.weights(n for n, v in returns.items() if v is not None)
+        gross = sum(weights.values())
+        excess = sum(w * ((returns[n] or 0.0) - rf) for n, w in weights.items())
         total = rf + excess - max(0.0, gross - 1.0) * MARGIN_SPREAD / 252
-        wealth *= 1 + total
-        peak = max(peak, wealth)
-        rows.append({"day": row["day"], "r": total, "rf": rf, "gross": gross, "level": level})
+        level = self.level()
+        self.wealth *= 1 + total
+        self.peak = max(self.peak, self.wealth)
         if base:
-            blend.append(sum(w * (row[n] - rf) for n, w in base.items()))
-        for n in names:
-            value = row[n]
+            self.blend.append(sum(w * ((returns[n] or 0.0) - rf) for n, w in base.items()))
+        for n in self.names:
+            value = returns.get(n)
             if value is None:
                 continue
-            history[n].append(value - rf)
-            if n in base and len(history[n]) > 60:
-                sd = float(np.std(history[n][-60:], ddof=1)) or 1.0
-                cusum[n] = max(0.0, cusum[n] + 0.2 / math.sqrt(252) - (value - rf) / sd)
-                if cusum[n] > 1.5 * math.sqrt(252):  # about 1.5 years' standard deviation behind
-                    alarms[n] += 1
-                    cusum[n] = 0.0
+            self.history[n].append(value - rf)
+            if n in base and len(self.history[n]) > 60:
+                sd = float(np.std(self.history[n][-60:], ddof=1)) or 1.0
+                self.cusum[n] = max(0.0, self.cusum[n] + 0.2 / math.sqrt(252) - (value - rf) / sd)
+                if self.cusum[n] > 1.5 * math.sqrt(
+                    252
+                ):  # about 1.5 years' standard deviation behind
+                    self.alarms[n] += 1
+                    self.cusum[n] = 0.0
+        return {"r": total, "gross": gross, "level": level}
+
+
+def combine(sleeves: dict[str, pl.DataFrame], days: Sequence[date], rates: dict[date, float],
+            machine: Machine | None = None) -> pl.DataFrame:  # fmt: skip
+    """The machine's daily return over `days` (pass `machine` to keep its final state)."""
+    names = sorted(sleeves)
+    machine = machine or Machine(names)
+    frame = pl.DataFrame({"day": list(days)}, schema={"day": pl.Date})
+    for n in names:
+        frame = frame.join(sleeves[n].select("day", pl.col("r").alias(n)), on="day", how="left")
+    rows: list[dict[str, Any]] = []
+    for row in frame.iter_rows(named=True):
+        rf = rates.get(row["day"], 0.0) / 252
+        result = machine.step({n: row[n] for n in names}, rf)
+        rows.append({"day": row["day"], "rf": rf, **result})
     return pl.DataFrame(rows)
 
 

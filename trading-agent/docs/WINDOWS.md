@@ -426,3 +426,9 @@ docker compose exec app-d papertrader d data extra
 ```bash
 docker compose exec app-d papertrader d machine
 ```
+
+**9. The machine on paper.** Nothing to do: after the update it runs by itself on D's
+paper account. Each trading night (03:30 your time) a [D] message on Telegram shows the
+next day's plan, with the Avanza amounts for the crypto part; at 15:35 your time it places
+the orders for what drifted. To switch it off, set `machine: enabled: false` under `desk`
+in `config/d.yaml` and update.

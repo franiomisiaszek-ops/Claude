@@ -10,13 +10,14 @@ have run today with what did, and alerts about the gaps.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time as time_module
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, cast
 
 from anthropic import AsyncAnthropic
 from sqlalchemy import func, select
@@ -92,6 +93,8 @@ SPECS: tuple[JobSpec, ...] = (
             weekday=lambda c: c.portfolio.plan_day),
     JobSpec("fable_shadow", "system B's Fable test: some agents again on Claude Fable, never traded", lambda c: c.schedule.b_fable),
     JobSpec("d_data", "system D: update and backfill its market history", lambda c: c.desk.data.nightly_time),
+    JobSpec("d_plan", "system D: the machine's targets for the next trading day", lambda c: c.desk.machine.plan_time),
+    JobSpec("d_trade", "system D: the machine's orders for what drifted", lambda c: c.desk.machine.trade_time),
     JobSpec("reconcile_eod", "cancel unfilled orders, end-of-day summary", lambda c: c.schedule.reconcile_eod),
     JobSpec("resolve_outcomes", "score agent calls whose horizon has ended", lambda c: c.schedule.resolve_outcomes),
     JobSpec("weekly", "agent weights, retrain the model, lessons, weekly summary", lambda c: c.schedule.weekly_time, weekly=True),
@@ -101,7 +104,7 @@ BY_NAME = {spec.name: spec for spec in SPECS}
 # B reuses A's research and does not load market data; C and D have jobs of their own.
 B_ONLY = ("postmortems", "b_signals", "intraday", "fable_shadow", "warn_orders")
 C_ONLY = ("c_watch", "c_warn", "c_rebalance", "c_data", "c_sleeve", "c_plan")
-D_ONLY = ("d_data",)
+D_ONLY = ("d_data", "d_plan", "d_trade")
 SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
     "A": tuple(spec.name for spec in SPECS if spec.name not in B_ONLY + C_ONLY + D_ONLY),
     "B": (
@@ -128,7 +131,7 @@ SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
         "c_sleeve",
         "c_plan",
     ),
-    # Phase D1: only its data plant. Trading jobs come with phase D5.
+    # Its data plant and the machine (docs/D_LAB.md) on its own paper account.
     "D": D_ONLY,
 }
 
@@ -784,6 +787,60 @@ class Jobs:
         return {"files": progress.parts, "rows": progress.rows, "mb": round(progress.bytes / 1e6, 1),
                 "failed": progress.failed[:10], "stopped": progress.stopped,
                 "remaining": progress.remaining, "summary": progress.summary()}  # fmt: skip
+
+    def job_d_plan(self) -> dict[str, Any]:
+        """The machine: refresh the free data, then the next trading day's targets."""
+        from papertrader.d.extra import ExtraDataError, http_fetch, refresh
+        from papertrader.d.live import NotReady, alpaca_daily_closes, make_plan, next_trading_day
+        from papertrader.d.machine import MissingDataError
+        from papertrader.d.store import Store
+
+        desk = self.config.desk
+        if not desk.machine.enabled:
+            raise JobSkipped("the machine is switched off (desk.machine.enabled)")
+        store = Store(self.runtime.settings.d_store)
+        today = new_york_date(self.now())
+        notes = []
+        try:
+            refresh(store, http_fetch(), today)
+        except ExtraDataError as exc:
+            notes.append(f"free data not refreshed: {exc}")
+        try:
+            recent = alpaca_daily_closes(now=self.now())
+        except Exception as exc:  # the plan still works from Binance's files
+            recent = None
+            notes.append(f"no recent crypto closes from Alpaca: {type(exc).__name__}")
+        trade_day = next_trading_day(store, today)
+        with contextlib.suppress(Exception):
+            later = [
+                d.day
+                for d in self.broker().calendar(
+                    today + timedelta(days=1), today + timedelta(days=10)
+                )
+            ]
+            trade_day = later[0] if later else trade_day
+        try:
+            result = make_plan(self.sessions, store, desk, today, trade_day, recent_crypto=recent,
+                               avanza_sek=desk.avanza.capital_sek)  # fmt: skip
+        except (NotReady, MissingDataError) as exc:
+            raise JobSkipped(str(exc)) from exc
+        if notes:
+            result["summary"] += " (" + "; ".join(notes) + ")"
+        return result
+
+    def job_d_trade(self) -> dict[str, Any]:
+        """The machine: orders at the open for the holdings that drifted from the plan."""
+        from papertrader.d.live import MachineBroker, NotReady, trade
+
+        if not self.config.desk.machine.enabled:
+            raise JobSkipped("the machine is switched off (desk.machine.enabled)")
+        with self.trading_lock:
+            try:
+                return trade(
+                    self.sessions, self.config.desk, cast(MachineBroker, self.broker()), self.now()
+                )
+            except NotReady as exc:
+                raise JobSkipped(str(exc)) from exc
 
     # ------------------------------------------------------------------ system C
 

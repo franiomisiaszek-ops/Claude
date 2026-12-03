@@ -8,8 +8,9 @@ pieces are finished, how big they are, and what went wrong.
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
-from sqlalchemy import Date, Float, Integer, MetaData, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, Float, Integer, MetaData, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from papertrader.db.base import NAMING_CONVENTION
@@ -38,3 +39,20 @@ class DataPart(DBase):
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
     note: Mapped[str | None] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MachinePlan(DBase):
+    """The machine's targets for one trading day (papertrader.d.live): made the evening
+    before, traded at the open."""
+
+    __tablename__ = "d_machine_plans"
+    __table_args__ = (UniqueConstraint("trade_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trade_day: Mapped[date] = mapped_column(Date, index=True)
+    made_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    targets: Mapped[dict[str, Any]] = mapped_column(JSON)  # symbol -> share of the account
+    details: Mapped[dict[str, Any]] = mapped_column(JSON)  # signals, sleeve weights, data dates
+    status: Mapped[str] = mapped_column(String(16), default="planned")  # planned | done | skipped
+    orders: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    note: Mapped[str | None] = mapped_column(Text)

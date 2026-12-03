@@ -318,6 +318,32 @@ class AlpacaPaperBroker:
     def cancel(self, order_id: str) -> None:
         self._call("cancel an order", self._client.cancel_order_by_id, order_id)
 
+    def submit_crypto(
+        self, *, symbol: str, qty: float, side: str, client_order_id: str
+    ) -> BrokerOrder:
+        """A market order for a coin (24/7; crypto orders are good till cancelled)."""
+        request = MarketOrderRequest(symbol=symbol, qty=qty, side=OrderSide(side), client_order_id=client_order_id,
+                                     time_in_force=TimeInForce.GTC)  # fmt: skip
+        return parse_order(cast(dict[str, Any], self._call(
+            f"place a crypto order for {symbol}", self._client.submit_order, request)))  # fmt: skip
+
+    def latest_crypto_prices(self, symbols: Sequence[str]) -> dict[str, float]:
+        from alpaca.data.historical.crypto import CryptoHistoricalDataClient
+        from alpaca.data.requests import CryptoLatestTradeRequest
+
+        if not symbols:
+            return {}
+        client = CryptoHistoricalDataClient(raw_data=True)
+        try:
+            raw = client.get_crypto_latest_trade(
+                CryptoLatestTradeRequest(symbol_or_symbols=list(symbols))
+            )
+        except APIError as exc:
+            raise BrokerError(f"Alpaca refused the latest crypto prices: {exc}") from exc
+        return {
+            s: p for s, t in cast(dict[str, Any], raw).items() if (p := _float((t or {}).get("p")))
+        }
+
     def latest_prices(self, symbols: Sequence[str]) -> dict[str, float]:
         if not symbols:
             return {}

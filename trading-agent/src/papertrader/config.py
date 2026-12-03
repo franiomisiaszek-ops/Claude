@@ -910,6 +910,26 @@ class DeskLab(_Strict):
     min_months: int = Field(default=60, ge=1)
 
 
+class DeskMachine(_Strict):
+    """The machine on D's paper account (papertrader.d.live): when it plans and trades."""
+
+    enabled: bool = True
+    plan_time: time = time(21, 30)  # New York, trading days: after the nightly data
+    trade_time: time = time(9, 35)  # New York, trading days: the orders
+    sleeves: tuple[str, ...] = ("vol_gated", "crypto_trend")  # the ones that passed lab v2
+    drift_band: Fraction = 0.20  # trade a holding only when it is this far from its target ...
+    min_order_usd: float = Field(default=50.0, ge=0)  # ... and by at least this much
+    limit_slippage: Fraction = 0.005  # limit orders for funds: this far through the last price
+    cash_buffer: Fraction = 0.02  # never invested (fees, rounding)
+    cash_fund: str = "SGOV"  # idle money in T-bills
+    short_vol_fund: str = "SVXY"
+    long_vol_fund: str = "VIXY"
+    avanza_crypto: dict[str, str] = Field(default_factory=lambda: {
+        "BTC/USD": "a low-fee Bitcoin ETP (21Shares Bitcoin Core CBTC, or Virtune Bitcoin Prime)",
+        "ETH/USD": "an Ether ETP (21Shares Ethereum Core Staking ETHC)",
+    })  # fmt: skip
+
+
 class DeskConfig(_Strict):
     """System D, "The Desk" (docs/D_RESEARCH.md): its data, research rules and costs."""
 
@@ -918,6 +938,7 @@ class DeskConfig(_Strict):
     research: DeskResearch = DeskResearch()
     swing: DeskSwing = DeskSwing()
     lab: DeskLab = DeskLab()
+    machine: DeskMachine = DeskMachine()
     costs: DeskCosts = DeskCosts()
     avanza: DeskAvanza = DeskAvanza()
 

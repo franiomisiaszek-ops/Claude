@@ -123,6 +123,23 @@ and the same choice of sleeves on through the sealed years to the last day with 
 and records the opening with a fingerprint of the rules (`meta/holdout.json`); any later
 opening says so. Improvements made after this are judged on 2016-2024 and on paper only.
 
+## The machine on paper (from 3 Dec 2026)
+
+`papertrader.d.live` runs the machine on D's own Alpaca paper account with the
+backtest's own functions, so live and backtest cannot drift apart:
+
+- **21:30 New York, trading days** (`d_plan`): refresh the free data, add the latest
+  Bitcoin/Ether closes from Alpaca, recompute the machine, store the next trading day's
+  targets (each holding's share of the account) and send the plan on Telegram [D], with
+  Avanza amounts for the crypto part (low-fee ETPs: 21Shares CBTC or Virtune Bitcoin
+  Prime; 21Shares ETHC). The volatility part has no Avanza equivalent.
+- **09:35 New York, trading days** (`d_trade`): orders only for holdings that drifted 20%
+  or more (and by at least $50), sells first: SVXY / VIXY / SGOV with limit orders 0.5%
+  through the last price, BTC/ETH with market orders. Respects the pause switch.
+- Known differences from the backtest: coins trade once a trading day at 09:35 (the
+  backtest acted at each 00:00 UTC close, weekends included); Alpaca's paper account does
+  not pay SGOV's distributions. Switch it off with `desk.machine.enabled: false`.
+
 ## Next (lab v3, needs new free downloads)
 
 - `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or

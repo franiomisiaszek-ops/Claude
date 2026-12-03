@@ -71,7 +71,7 @@ def test_d_yaml_holds_the_lean_desk() -> None:
 
 
 def test_d_runs_only_its_data_job_and_the_others_keep_theirs() -> None:
-    assert [s.name for s in specs_for("D", D_CONFIG)] == ["d_data"]
+    assert [s.name for s in specs_for("D", D_CONFIG)] == ["d_data", "d_plan", "d_trade"]
     for name in ("A", "B", "C"):
         assert "d_data" not in {s.name for s in specs_for(name)}
     assert "ingest" in {s.name for s in specs_for("A")}
