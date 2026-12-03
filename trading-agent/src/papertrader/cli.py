@@ -1904,6 +1904,10 @@ def d_machine(
         list[str] | None,
         typer.Option(help="Combine these sleeves (repeat); default: the ones that pass."),
     ] = None,
+    open_holdout: Annotated[
+        bool,
+        typer.Option("--open-holdout", help="Run on through the sealed years, once (recorded)."),
+    ] = False,
 ) -> None:
     """The premium sleeves of lab v2 and the machine that combines them (docs/D_LAB.md)."""
     from datetime import date
@@ -1921,10 +1925,17 @@ def d_machine(
     except ValueError as exc:
         raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
     typer.echo("The machine (docs/D_LAB.md, lab v2) ...")
+    store = Store(settings.d_store)
+    if open_holdout:
+        from papertrader.d.machine import record_holdout
+
+        earlier = record_holdout(store, sleeve or [], utcnow())
+        if earlier:
+            typer.secho(f"The holdout was already opened ({earlier}). If the rules changed since, this is "
+                        "no longer a clean test.", fg=typer.colors.YELLOW)  # fmt: skip
     try:
-        result = run_machine(
-            Store(settings.d_store), desk, first, last, sleeves=sleeve or None, echo=typer.echo
-        )
+        result = run_machine(store, desk, first, last, sleeves=sleeve or None, holdout=open_holdout,
+                             echo=typer.echo)  # fmt: skip
     except (HoldoutError, MissingDataError, FileNotFoundError, ValueError) as exc:
         raise _fail(str(exc)) from exc
     report = lines(result, desk)

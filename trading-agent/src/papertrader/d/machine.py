@@ -344,11 +344,19 @@ class MachineResult:
 
 
 def run_machine(store: Store, cfg: DeskConfig, start: date | None = None, end: date | None = None, *,
-                sleeves: Iterable[str] | None = None, echo: Callable[[str], None] = lambda _: None) -> MachineResult:  # fmt: skip
+                sleeves: Iterable[str] | None = None, holdout: bool = False,
+                echo: Callable[[str], None] = lambda _: None) -> MachineResult:  # fmt: skip
+    """`holdout`: run on through the sealed years to the last day with data (the one,
+    recorded opening; papertrader d machine --open-holdout). Rules and the choice of
+    sleeves are exactly the same: the choice is still made on the development years."""
     r = cfg.research
-    start, end = start or r.dev_start, end or date(r.validation_year, 12, 31)
-    check_period(start, end, cfg)
     cal = calendar(store)
+    if holdout:
+        start = start or r.dev_start
+        end = cal[-1].day if cal else (end or date(r.validation_year, 12, 31))
+    else:
+        start, end = start or r.dev_start, end or date(r.validation_year, 12, 31)
+        check_period(start, end, cfg)
     lookback = start - timedelta(days=420)
     every = [d.day for d in cal if lookback <= d.day <= end]
     days = [d for d in every if d >= start]
@@ -397,6 +405,30 @@ def run_machine(store: Store, cfg: DeskConfig, start: date | None = None, end: d
     return MachineResult(start, end, series, verdicts, machine, {"SPY": spy, "60/40": sixty})
 
 
+def record_holdout(store: Store, sleeves: Sequence[str], now: Any) -> str | None:
+    """Record an opening of the sealed years with a fingerprint of the rules (this module's
+    source). Returns the earlier openings, if any, so a second look is never silent."""
+    import hashlib
+    import inspect
+    import json
+    import sys
+
+    fingerprint = hashlib.sha256(inspect.getsource(sys.modules[__name__]).encode()).hexdigest()[:16]
+    path = store.root / "meta" / "holdout.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    openings = json.loads(path.read_text()) if path.is_file() else []
+    earlier = ", ".join(f"{o['at'][:16]} (rules {o['rules']})" for o in openings) or None
+    openings.append(
+        {
+            "at": now.isoformat(),
+            "rules": fingerprint,
+            "sleeves": list(sleeves) or "the ones that pass",
+        }
+    )
+    path.write_text(json.dumps(openings, indent=1))
+    return earlier
+
+
 def _calendar_days(a: date, b: date) -> list[date]:
     return [a + timedelta(days=k) for k in range((b - a).days + 1)]
 
@@ -440,6 +472,19 @@ def lines(result: MachineResult, cfg: DeskConfig) -> list[str]:
         s = stats(g["r"], g["rf"], g["day"])
         out.append(f"{name:<10}{pct(s.cagr)}{pct(s.vol)}{s.sharpe:>8.2f}{pct(s.max_dd)}"
                    + "".join(pct(s.years.get(y, math.nan)) for y in years))  # fmt: skip
+    if result.end >= r.holdout_start:
+        out += ["", f"THE HOLDOUT ({r.holdout_start} to {result.end}, sealed until this run; rules and sleeves "
+                    "unchanged):", f"{'':<14}{'CAGR':>7}{'vol':>7}{'Sharpe':>8}{'worst':>8}"]  # fmt: skip
+        sealed = {"machine": m.select("day", "r", "rf")} | result.benchmarks
+        sealed |= {
+            v.name: result.series[v.name].select("day", "r", "rf")
+            for v in result.verdicts
+            if v.passed
+        }
+        for name, g in sealed.items():
+            g = g.drop_nulls("r").filter(pl.col("day") >= r.holdout_start)
+            s = stats(g["r"], g["rf"], g["day"])
+            out.append(f"{name:<14}{pct(s.cagr)}{pct(s.vol)}{s.sharpe:>8.2f}{pct(s.max_dd)}")
     out += ["", f"Average gross exposure {float(m['gross'].mean()):.2f}x; time at reduced risk (drawdown ladder) "  # type: ignore[arg-type]
             f"{float((m['level'] < 1).mean()):.0%}."]  # type: ignore[arg-type]  # fmt: skip
     return out

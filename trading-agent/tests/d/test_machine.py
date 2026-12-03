@@ -249,3 +249,21 @@ def test_the_commands(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(extra_module, "http_fetch", lambda: offline)
     failed = runner.invoke(app, ["d", "data", "extra"])
     assert failed.exit_code == 1 and "no network" in failed.output
+
+
+def test_opening_the_holdout_once(tmp_path: Path) -> None:
+    from papertrader.d.machine import record_holdout
+
+    store = build(tmp_path / "store")
+    sealed = run_machine(store, desk(), START, None, holdout=True)  # through the last day with data
+    assert sealed.end == date(2024, 6, 28) and sealed.machine["day"].max() > date(2024, 1, 1)  # type: ignore[operator]
+    text = "\n".join(lines(sealed, desk()))
+    assert "THE HOLDOUT (2024-01-01 to 2024-06-28" in text
+    normal = run_machine(store, desk(), START, END)
+    assert [v.passed for v in sealed.verdicts] == [
+        v.passed for v in normal.verdicts
+    ]  # chosen on the same years
+    assert "THE HOLDOUT" not in "\n".join(lines(normal, desk()))
+    assert record_holdout(store, [], datetime(2026, 12, 3, tzinfo=UTC)) is None
+    again = record_holdout(store, [], datetime(2026, 12, 4, tzinfo=UTC))
+    assert again is not None and "2026-12-03" in again  # a second look is never silent

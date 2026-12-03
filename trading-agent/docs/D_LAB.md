@@ -113,6 +113,16 @@ docker compose exec app-d papertrader d machine        # the sleeves, their verd
 
 The report is saved under `D_DATA_DIR/backtests/` (`*-machine-report.txt`).
 
+**Results (3 Dec 2026, 2016-2024):** `vol_gated` and `crypto_trend` passed, `spy_trend_2x`
+did not (no better than holding SPY). The machine of the two: 12.7% a year, 8.3%
+volatility, Sharpe 1.25, worst drawdown -8.9% (SPY: 12.6%, 17.6%, 0.65, -34.2%); 2024
++15.0%. Lab v1: nothing passed (near misses: `tlt_month_end` t = 2.3, `rsi2` t = 2.5).
+
+**Opening the holdout (once):** `papertrader d machine --open-holdout` runs the same rules
+and the same choice of sleeves on through the sealed years to the last day with data,
+and records the opening with a fingerprint of the rules (`meta/holdout.json`); any later
+opening says so. Improvements made after this are judged on 2016-2024 and on paper only.
+
 ## Next (lab v3, needs new free downloads)
 
 - `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or
