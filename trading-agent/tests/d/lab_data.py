@@ -22,7 +22,7 @@ from papertrader.d.store import BAR_SCHEMA, DAILY_SCHEMA, Store
 from papertrader.d.symbols import SYMBOL_SCHEMA
 
 NY = ZoneInfo("America/New_York")
-FUNDS = ["SPY", "QQQ", "IWM", "TLT", "GLD"]
+FUNDS = ["SPY", "QQQ", "IWM", "TLT", "GLD", "SSO", "VIXY", "IEF"]
 STOCKS = [f"K{i:03d}" for i in range(120)]
 
 
@@ -63,9 +63,17 @@ def build(root: Path, seed: int = 5) -> Store:
     minute: dict[date, list[dict]] = {d: [] for d in DAYS}
     market = rng.normal(0.0004, 0.01, len(DAYS))
     for symbol in FUNDS + STOCKS:
-        price = {"SPY": 300.0, "QQQ": 200.0, "IWM": 150.0, "TLT": 130.0, "GLD": 140.0}.get(
-            symbol, rng.uniform(10, 200)
-        )
+        starts = {
+            "SPY": 300.0,
+            "QQQ": 200.0,
+            "IWM": 150.0,
+            "TLT": 130.0,
+            "GLD": 140.0,
+            "SSO": 50.0,
+            "VIXY": 80.0,
+            "IEF": 110.0,
+        }
+        price = starts.get(symbol, rng.uniform(10, 200))
         beta = 1.0 if symbol in FUNDS else rng.uniform(0.5, 1.5)
         volume = 50e6 if symbol in FUNDS else rng.uniform(0.5e6, 3e6)
         for i, d in enumerate(DAYS):
@@ -75,6 +83,10 @@ def build(root: Path, seed: int = 5) -> Store:
                 day_move = rng.normal(
                     0.003 if d in tail else -0.0002, 0.003
                 )  # the planted month-end effect
+            if symbol == "SSO":
+                night, day_move = 0.0, 2 * market[i] - 0.0001
+            if symbol == "VIXY":  # volatility futures: a steady decline, jumps when stocks fall
+                night, day_move = 0.0, -0.002 - 4 * market[i] + rng.normal(0, 0.01)
             opening = price * (1 + night)
             close = opening * (1 + day_move)
             high, low = max(opening, close) * 1.004, min(opening, close) * 0.996
@@ -102,6 +114,7 @@ def build(root: Path, seed: int = 5) -> Store:
         store.write("crypto", d.isoformat(), pl.DataFrame(
             {"symbol": "BTC/USD", "ts": stamps, "open": values, "high": values * 1.001, "low": values * 0.999,
              "close": values, "volume": 1.0, "trades": 5, "vwap": values, "suspect": False}, schema=BAR_SCHEMA))  # fmt: skip
+    write_extra(store, market, rng)
     ciks = {s: f"{i + 100:010d}" for i, s in enumerate(STOCKS)}
     filings = []
     for s in STOCKS:
@@ -127,3 +140,31 @@ def desk(**research: object) -> DeskConfig:
         universe=DeskUniverse(min_dollar_volume=5e6, scan_dollar_volume=1e6),
         research=DeskResearch(**settings),  # type: ignore[arg-type]
     )
+
+
+def write_extra(store: Store, market: np.ndarray, rng: np.random.Generator) -> None:
+    """VIX and VIX3M (inverted for a week after a bad day), a 2% T-bill rate, and daily BTC/ETH
+    bars that trend up until 2021, fall through 2022 and recover in 2023."""
+    vix, vix3m = [], []
+    stress = 0
+    for i, _ in enumerate(DAYS):
+        stress = 5 if market[i] < -0.02 else max(0, stress - 1)
+        level = 14 + abs(rng.normal(0, 2)) + 15 * (stress > 0)
+        vix.append(level)
+        vix3m.append(level * (0.85 if stress else 1.12))
+    store.write("meta", "vix", pl.DataFrame({"day": DAYS, "vix": vix, "vix3m": vix3m},
+                                            schema={"day": pl.Date, "vix": pl.Float64, "vix3m": pl.Float64}))  # fmt: skip
+    store.write("meta", "tbill", pl.DataFrame({"day": DAYS, "rate": [0.02] * len(DAYS)},
+                                              schema={"day": pl.Date, "rate": pl.Float64}))  # fmt: skip
+    rows = []
+    for symbol, start in (("BTC", 9000.0), ("ETH", 300.0)):
+        price, d = start, date(2017, 8, 17)
+        while d <= DAYS[-1]:
+            drift = 0.004 if d.year <= 2021 else (-0.005 if d.year == 2022 else 0.003)
+            price *= float(np.exp(rng.normal(drift, 0.035)))
+            rows.append({"symbol": symbol, "day": d, "open": price, "high": price * 1.02, "low": price * 0.98,
+                         "close": price, "volume": 1e4})  # fmt: skip
+            d += timedelta(days=1)
+    store.write("meta", "crypto_daily", pl.DataFrame(rows, schema={
+        "symbol": pl.String, "day": pl.Date, "open": pl.Float64, "high": pl.Float64, "low": pl.Float64,
+        "close": pl.Float64, "volume": pl.Float64}))  # fmt: skip

@@ -1705,6 +1705,24 @@ def d_data_filings() -> None:
                f"by ticker, {mapping.height - by_ticker:,} by name); {filings.height:,} filings since October 2015.")  # fmt: skip
 
 
+@d_data_app.command("extra")
+def d_data_extra() -> None:
+    """Free extra data for the premium sleeves: Cboe VIX/VIX3M, FRED T-bills, Binance BTC/ETH."""
+    from papertrader.d.extra import ExtraDataError, http_fetch, refresh
+    from papertrader.d.store import Store, StoreBusyError
+    from papertrader.db.types import utcnow
+
+    runtime = _system_d()
+    store = Store(runtime.settings.d_store, max_gb=runtime.config.desk.data.max_gb)
+    typer.echo("Downloading the extra data (Cboe, FRED, Binance; free, no keys) ...")
+    try:
+        with store.lock():
+            counts = refresh(store, http_fetch(), utcnow().date(), echo=typer.echo)
+    except (ExtraDataError, StoreBusyError) as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(", ".join(f"{name}: {n:,} rows" for name, n in counts.items()))
+
+
 @d_data_app.command("status")
 def d_data_status() -> None:
     """What the history covers: files, days, size, and survivorship."""
@@ -1872,6 +1890,52 @@ def d_lab(
     for line in report:
         typer.echo(line)
     typer.echo(f"\n(Trades and this report saved in {folder}.)")
+
+
+@d_app.command("machine")
+def d_machine(
+    start: Annotated[
+        str, typer.Option(help="First day, YYYY-MM-DD (default: the development start).")
+    ] = "",
+    end: Annotated[
+        str, typer.Option(help="Last day, YYYY-MM-DD (default: the end of the check year).")
+    ] = "",
+    sleeve: Annotated[
+        list[str] | None,
+        typer.Option(help="Combine these sleeves (repeat); default: the ones that pass."),
+    ] = None,
+) -> None:
+    """The premium sleeves of lab v2 and the machine that combines them (docs/D_LAB.md)."""
+    from datetime import date
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.backtest import HoldoutError
+    from papertrader.d.machine import MissingDataError, lines, run_machine
+    from papertrader.d.store import Store
+    from papertrader.db.types import utcnow
+
+    settings, desk = get_settings(), get_config().desk
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
+    typer.echo("The machine (docs/D_LAB.md, lab v2) ...")
+    try:
+        result = run_machine(
+            Store(settings.d_store), desk, first, last, sleeves=sleeve or None, echo=typer.echo
+        )
+    except (HoldoutError, MissingDataError, FileNotFoundError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
+    report = lines(result, desk)
+    folder = settings.d_store / "backtests"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{utcnow():%Y%m%d-%H%M}-machine-report.txt").write_text(
+        "\n".join(report) + "\n", encoding="utf-8"
+    )
+    typer.echo("")
+    for line in report:
+        typer.echo(line)
 
 
 @d_app.command("costs")

@@ -104,6 +104,15 @@ alarm on its volatility-scaled returns (reference: half its expected Sharpe), an
 switched off at a second alarm. Reported against SPY and 60/40 (SPY/IEF): yearly return,
 Sharpe, worst drawdown, worst year.
 
+### Run lab v2
+
+```
+docker compose exec app-d papertrader d data extra     # once (and to refresh): Cboe, FRED, Binance
+docker compose exec app-d papertrader d machine        # the sleeves, their verdicts, the machine
+```
+
+The report is saved under `D_DATA_DIR/backtests/` (`*-machine-report.txt`).
+
 ## Next (lab v3, needs new free downloads)
 
 - `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or

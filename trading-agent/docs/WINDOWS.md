@@ -415,3 +415,14 @@ docker compose exec -d app-d papertrader d lab
 ```
 
 Then show the newest report with the same command as in step 5.
+
+**8. The machine (lab v2: premium sleeves combined).** First the free extra data (a few
+minutes), then the test:
+
+```bash
+docker compose exec app-d papertrader d data extra
+```
+
+```bash
+docker compose exec app-d papertrader d machine
+```
