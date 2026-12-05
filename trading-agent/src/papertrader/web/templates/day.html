@@ -12,7 +12,18 @@
   Calls come from System D's 15 tested day-trading setups, live from 09:36 New York time (15:36 your time).
   <b>How sure</b> is what the 2016–2024 backtest measured for that setup: so far none of them made money after costs,
   so treat every call as paper practice until the record below says otherwise.
+  {% if desk.rules.enabled %}A trader's rules can hold a call back (day stop, news calendar, wide spread, halt);{% endif %}
+  {% if desk.ai.enabled %}each fresh call gets Claude's second opinion, which is judged only on its live record.{% endif %}
 </div>
+{% if desk.events or desk.rules.enabled %}
+<p class="small muted">
+  {% if desk.events %}<b>{{ desk.events|join(', ')|capitalize }}</b>:
+    {% if 'Fed decision day' in desk.events %}no calls from {{ desk.rules.fed_cutoff.strftime('%H:%M') }} New York.{% endif %}
+    {% if desk.events|reject('equalto', 'Fed decision day')|list %}no calls in the first {{ desk.rules.news_wait_minutes }} minutes.{% endif %}
+  {% endif %}
+  {% if desk.rules.enabled %}Day stop after {{ desk.rules.losses_in_a_row }} losing calls in a row or {{ desk.rules.daily_loss|pct(0, false) }} of the money. Release dates known until {{ desk.events_until.strftime('%d %b %Y') }}.{% endif %}
+</p>
+{% endif %}
 
 <section class="card">
   <h2>Calls {{ 'today' if desk.is_today else desk.day.strftime('%a %d %b') }}</h2>
@@ -24,15 +35,21 @@
         <span class="row"><span class="act {{ 'buy' if c.action == 'BUY' else 'short' }}">{{ c.action }}</span><span class="ticker">{{ c.symbol }}</span>
           <span class="badge {{ c.grade_class }}">{{ c.grade }}</span></span>
         <span class="when">{{ c.at }}</span>
-        <small class="sub muted">{{ c.setup }}{% if not c.alerted %} · not sent{% endif %}</small>
+        <small class="sub muted">{{ c.setup }}{% if c.held %} · <span class="badge bad">held back: {{ c.held }}</span>{% elif not c.alerted %} · not sent{% endif %}</small>
       </div>
+      {% if c.held %}<p class="small muted">{{ c.held_why[:1]|upper }}{{ c.held_why[1:] }}. Recorded and scored, but not a call to take.</p>{% endif %}
       <p class="small">
         {% if c.how == 'stop order' %}{{ c.action|lower|capitalize }} stop at <b>{{ c.entry|money }}</b> (only if it trades there by {{ c.by }}){% else %}{{ c.action|lower|capitalize }} at about <b>{{ c.entry|money }}</b>{% endif %};
-        stop <b>{{ c.stop|money }}</b>{% if c.target is not none %}; target <b>{{ c.target|money }}</b>{% endif %}; out by {{ c.by }}. {{ c.exit|capitalize }}.
+        stop <b>{{ c.stop|money }}</b>{% if c.target is not none %}; target <b>{{ c.target|money }}</b>{% endif %}; out by {{ c.by }}. {{ c.exit[:1]|upper }}{{ c.exit[1:] }}.
       </p>
       {% if c.win is not none %}
       <p class="small">Backtest: won <b>{{ c.win|pct(0, false) }}</b> ({{ c.win_lo|pct(0, false) }}–{{ c.win_hi|pct(0, false) }}) of {{ '{:,}'.format(c.n) }} trades; average {{ r(c.avg_r) }} after costs, {{ r(c.late_r) }} entered {{ desk.late }} minutes late.
         {% if c.action == 'SHORT' %}Avanza: shorting is not possible there.{% elif c.shares %}Avanza: {{ c.shares }} shares (about {{ '{:,.0f}'.format(c.position_sek) }} SEK), about {{ r(c.avanza_r) }} a trade after courtage and exchange.{% endif %}</p>
+      {% endif %}
+      {% if c.ai %}
+      <p class="small">{% if c.ai.verdict == 'none' %}<span class="muted">Claude: no opinion ({{ c.ai.error }}).</span>{% else %}
+        Claude: <span class="badge {{ 'ok' if c.ai.verdict == 'take' else 'bad' }}">{{ c.ai.verdict|upper }}</span> {{ c.ai.confidence }} confidence{% if c.ai.news and c.ai.news != 'none' %}, news {{ c.ai.news }} the trade{% endif %}.
+        {{ c.ai.why }} <span class="muted">Risk: {{ c.ai.risk }}</span>{% endif %}</p>
       {% endif %}
       <small class="muted">{{ c.verdict|capitalize }}.
         {% if c.status == 'scored' %} Result: {{ r(c.r) }} after costs{% if c.r_avanza is not none %}, {{ r(c.r_avanza) }} on Avanza{% endif %} ({{ c.reason }}).
@@ -55,6 +72,20 @@
   <p class="small muted">A setup needs about 100 calls before its record means much.</p>
   {% endif %}
 </section>
+
+{% if desk.split.held.n or desk.split.take.n or desk.split.skip.n or desk.ai.enabled %}
+<section class="card">
+  <h2>Do the rules and Claude help?</h2>
+  <div class="scroll"><table>
+    <tr><th>Calls</th><th class="n">Scored</th><th class="n">Won</th><th class="n">Average</th></tr>
+    {% for label, k in [('Sent (passed the rules)', 'called'), ('Held back by a rule', 'held'), ('Claude said take', 'take'), ('Claude said skip', 'skip')] %}
+    {% set s = desk.split[k] %}<tr><td>{{ label }}</td><td class="n">{{ s.n }}</td><td class="n">{{ s.win|pct(0, false) if s.n else '–' }}</td><td class="n">{{ r(s.avg_r) if s.n else '–' }}</td></tr>{% endfor %}
+    {% for s in desk.by_rule %}<tr><td class="muted">&nbsp;&nbsp;held: {{ s.rule }}</td><td class="n">{{ s.n }}</td><td class="n">{{ s.win|pct(0, false) if s.n else '–' }}</td><td class="n">{{ r(s.avg_r) if s.n else '–' }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="small muted">A rule helps if the calls it held back did worse than those it sent; Claude helps if its "take" calls beat its "skip" calls. Both need a few hundred scored calls before the difference means much.
+  {% if desk.ai.enabled %}Claude ({{ desk.ai.model }}) this month: ${{ '%.2f'|format(desk.ai_spent) }} of its ${{ '%.0f'|format(desk.ai.monthly_usd) }} cap.{% endif %}</p>
+</section>
+{% endif %}
 
 {% if desk.in_play %}
 <details class="card">

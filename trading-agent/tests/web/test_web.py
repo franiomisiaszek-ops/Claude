@@ -623,7 +623,7 @@ def test_top_ideas_message_lists_each_systems_ideas_with_avanza(systems: dict[st
 
 
 def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: Path) -> None:
-    from papertrader.d.models import DayCall, HelperDay
+    from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
 
     client = make_client(database_url, tmp_path)
     log_in(client)
@@ -642,14 +642,37 @@ def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: 
             db.add(HelperDay(day=day, in_play=[{"symbol": "NVDA", "rvol": 4.2, "open": 119.5}],
                              odds=[{"setup": "gap_go", "side": 1, "n": 1355, "win": 0.48, "avg_r": 0.02,
                                     "late_r": -0.05, "check_r": 0.01, "grade": "LOW"}]))  # fmt: skip
-            db.add(DayCall(day=day, symbol="NVDA", setup="gap_go", signal=signal, atr=3.0, adv=5e9, odds=odds,
-                           alerted=True, status="scored", outcome={"r": -1.04, "avanza_r": -1.3, "reason": "stop"}))  # fmt: skip
+            sent = DayCall(day=day, symbol="NVDA", setup="gap_go", signal=signal, atr=3.0, adv=5e9, odds=odds,
+                           alerted=True, status="scored", outcome={"r": -1.04, "avanza_r": -1.3, "reason": "stop"})  # fmt: skip
+            held = DayCall(day=day, symbol="AMD", setup="gap_go", signal={**signal, "symbol": "AMD"}, atr=2.0,
+                           adv=3e9, odds=odds, alerted=False, status="scored", outcome={"r": 0.5, "reason": "time"})  # fmt: skip
+            db.add_all([sent, held])
+            db.flush()
+            db.add(CallReview(call_id=sent.id, model="claude-opus-5-5", verdict="skip", confidence="medium",
+                              news="against", why="Fading under VWAP after an offering.", risk="A squeeze.",
+                              cost_usd=0.01, seconds=4.0))  # fmt: skip
+            db.add(
+                CallHold(
+                    call_id=held.id, rule="spread", why="spread $0.20 is 0.40R of the $0.50 risk"
+                )
+            )
             db.commit()
         client = make_client(database_url, tmp_path)  # a fresh app opens D
         log_in(client)
         page = client.get("/day").text
         assert "NVDA" in page and "gap-and-go" in page and "LOW" in page and "1,355" in page
         assert "no proven edge" in page.lower() and "Stocks in play" in page and "4.2x" in page
-        assert "1 calls, won 0%" in page  # the live record
+        assert "2 calls, won 50%" in page  # the live record
+        assert "held back: wide spread" in page and "0.40R of the $0.50 risk" in page
+        assert (
+            "Claude:" in page
+            and "SKIP" in page
+            and "Fading under VWAP" in page
+            and "news against" in page
+        )
+        assert "Do the rules and Claude help?" in page and "Held back by a rule" in page
+        assert (
+            "held: wide spread" in page and "$0.00 of its $20 cap" in page
+        )  # no API rows in this test
     finally:
         d_engine.dispose()

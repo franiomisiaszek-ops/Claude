@@ -242,6 +242,14 @@ class AlpacaHistory:
         raw = self._call("send crypto prices", self._crypto.get_crypto_bars, request)
         return dict(raw) if isinstance(raw, dict) else {}
 
+    def latest_quotes(self, symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """The latest bid and ask per symbol on this feed (raw: "bp", "ap", "t", ...)."""
+        from alpaca.data.requests import StockLatestQuoteRequest
+
+        request = StockLatestQuoteRequest(symbol_or_symbols=list(symbols), feed=self._feed)
+        raw = self._call("send quotes", self._bars.get_stock_latest_quote, request)
+        return dict(raw) if isinstance(raw, dict) else {}
+
     def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> list[dict[str, Any]]:
         from alpaca.data.requests import NewsRequest
 

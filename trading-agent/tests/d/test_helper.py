@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from papertrader.config import DeskConfig
+from papertrader.d import helper as H
 from papertrader.d.backtest import TRADE_SCHEMA, plan_of, trade_minutes, window_of
 from papertrader.d.exits import Bars, simulate
 from papertrader.d.features import session
@@ -24,6 +25,7 @@ from papertrader.d.helper import (
     how_sure,
     load_odds,
     record,
+    records,
     run_minute,
     score_day,
     signals_now,
@@ -31,7 +33,9 @@ from papertrader.d.helper import (
     today_context,
     wilson,
 )
-from papertrader.d.models import DayCall, DBase, HelperDay
+from papertrader.d.models import CallHold, CallReview, DayCall, DBase, HelperDay
+from papertrader.d.review import Opinion
+from papertrader.d.rules import Hold
 from papertrader.d.store import Store
 from papertrader.db import models as m
 from papertrader.db.base import Base
@@ -66,6 +70,22 @@ class Feed:
 
     def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> pl.DataFrame:
         return pl.DataFrame(schema=NEWS)
+
+    def quotes(self, symbols: Sequence[str]) -> dict[str, tuple[float, float]]:
+        self.quoted = [*getattr(self, "quoted", []), *symbols]
+        return {}  # no quote: the spread rule cannot judge
+
+
+class Second:
+    """Claude's second opinion, faked: take every call, remember what it read."""
+
+    def __init__(self) -> None:
+        self.briefs: list[tuple[int, str]] = []
+
+    def review(self, briefs: Sequence[tuple[int, str]]) -> dict[int, Opinion]:
+        self.briefs += briefs
+        return {key: Opinion("take", "claude-opus-5-5", "high", "none", "Clean breakout.", "SPY rolls over.", 0.01, 3.0)
+                for key, _ in briefs}  # fmt: skip
 
 
 def trades(rows: list[tuple[str, int, int, str, float]]) -> pl.DataFrame:
@@ -177,7 +197,7 @@ def test_calls_minute_by_minute(store: Store, sessions: sessionmaker[Session]) -
         notes = db.scalars(select(m.Notification)).all()
     in_play = [r["symbol"] for r in day.in_play]
     context = today_context(store, cfg, DAY, {r["symbol"]: r["open"] for r in day.in_play})
-    whole, _ = signals_now(store, cfg, feed, DAY, late, in_play, context, CLOSE)
+    whole = signals_now(store, cfg, feed, DAY, late, in_play, context, CLOSE).signals
     windows = trade_minutes(cfg)
     expected = {
         (s["symbol"], s["setup"]): s
@@ -220,3 +240,41 @@ def test_scoring_after_the_close(store: Store, sessions: sessionmaker[Session]) 
             m.Notification.dedup_key == f"d-helper-day:{DAY}")).one().text  # fmt: skip
     with pytest.raises(NotReady, match="no calls"):
         score_day(sessions, cfg, feed, DAY, CLOSE)  # once
+
+
+def test_rules_and_the_second_opinion(store: Store, sessions: sessionmaker[Session],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    cfg, feed, second = desk(), Feed(store), Second()
+    run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(10, 0)), DAY, CLOSE, second)
+    with sessions() as db:
+        calls = db.scalars(select(DayCall)).all()
+        reviews = {r.call_id: r for r in db.scalars(select(CallReview)).all()}
+        notes = db.scalars(select(m.Notification)).all()
+    fresh = [c for c in calls if c.signal["m"] in (28, 29)]
+    assert fresh and set(reviews) == {c.id for c in fresh}  # only fresh calls are reviewed
+    assert sorted(feed.quoted) == sorted({c.symbol for c in fresh})  # their spreads were checked
+    assert all("CALL:" in text and "STOCK:" in text for _, text in second.briefs)
+    assert notes and all(
+        "AI second opinion" in n.text and "TAKE, high confidence" in n.text for n in notes
+    )
+
+    def news_day(day: date, m: int, rules: object) -> Hold:
+        return Hold("calendar", "inflation (CPI) day: no calls before 10:00")
+
+    monkeypatch.setattr(H, "calendar_hold", news_day)  # every later call falls on a release day
+    second.briefs.clear()
+    run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(15, 45)), DAY, CLOSE, second)
+    with sessions() as db:
+        later = db.scalars(select(DayCall).where(DayCall.id > max(c.id for c in calls))).all()
+        holds = {h.call_id: h for h in db.scalars(select(CallHold)).all()}
+        assert later and set(holds) == {c.id for c in later} and not any(c.alerted for c in later)
+        assert all(h.rule == "calendar" for h in holds.values()) and not second.briefs
+        assert len(db.scalars(select(m.Notification)).all()) == len(notes)  # nothing new sent
+    score_day(sessions, cfg, feed, DAY, CLOSE)
+    with sessions() as db:
+        split = records(db)
+        scored = {c.id for c in db.scalars(select(DayCall).where(DayCall.status == "scored")).all()}
+        assert split["take"]["n"] == len(scored & set(reviews)) and split["skip"]["n"] == 0
+        assert split["held"]["n"] == len(scored & set(holds)) == split["by_rule"]["calendar"]["n"]
+        message = db.scalars(select(m.Notification).where(m.Notification.dedup_key == f"d-helper-day:{DAY}")).one()  # fmt: skip
+        assert "held back" in message.text and "Claude's second opinion so far" in message.text

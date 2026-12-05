@@ -436,8 +436,11 @@ in `config/d.yaml` and update.
 
 **10. The day-trading helper.** Also nothing to do: from 15:36 your time on trading days it
 sends calls on Telegram [D] (at most 8 a day) and shows all of them in the app under
-More > Day trade helper, each with how sure it is (docs/D_HELPER.md). It never trades. To
-see every setup's odds:
+More > Day trade helper, each with how sure it is (docs/D_HELPER.md). It never trades.
+A trader's rules (day stop, news calendar, wide spread, halt) can hold a call back, and each
+call it sends carries Claude's second opinion. That uses the ANTHROPIC_API_KEY already in
+`.env` and costs roughly $5-15 a month, capped at $20 (`desk.helper.ai` in `config/d.yaml`;
+`enabled: false` turns it off). To see every setup's odds:
 
 ```
 docker compose exec app-d papertrader d odds

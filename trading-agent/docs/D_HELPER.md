@@ -3,7 +3,10 @@
 A helper for trading by hand: during the US session it watches the day's stocks in play,
 and when one of D's day-trading setups fires it sends a **call**: buy or short, the
 entry, the stop, the target, when to be out, a size for your Avanza money, and **how sure
-it is**. It never places an order; you decide. Built 3 Dec 2026 (`papertrader.d.helper`).
+it is**. On top of the setups it applies an experienced trader's rules, and each fresh call
+gets **Claude's second opinion**. It never places an order; you decide. Built 3 Dec 2026
+(`papertrader.d.helper`); rules and second opinion added 5 Dec 2026 (`papertrader.d.rules`,
+`papertrader.d.review`).
 
 ## How sure: the honest part
 
@@ -24,15 +27,60 @@ still worth having as practice, and as a free live test: every call is scored af
 close, and the app shows the helper's live record next to what the backtest expected. A
 setup needs about 100 calls before its record means much.
 
+## A trader's rules
+
+What experienced day traders do besides spotting patterns: cutting the day short, staying
+out of the scheduled market-wide news, and not trading a stock that is too expensive to get
+in and out of. A call a rule holds back is **still recorded and scored** but sent to no one,
+so the app can show whether each rule helped ("Do the rules and Claude help?").
+
+| Rule | What it does |
+|---|---|
+| Day stop | No more calls today after 3 of the calls sent lost in a row, or once they lost 2% of the money together (-4R at 0.5% risk a call). Each call counts from its exit, played on the live bars with the backtest's exits and costs. A Telegram message says when it hits. |
+| News calendar | Inflation (CPI) and jobs-report days (08:30): no calls before 10:00. Fed decision days (14:00, press conference 14:30): no calls from 13:30. Dates in `papertrader/d/events.py`, through Dec 2027; the page says how far they reach. |
+| Wide spread | No call when the live spread is over a quarter of the risk (`max_spread_r`). The free plan's quote is IEX's, which is never tighter than the whole market's, so this errs on the side of skipping. |
+| Halt | A busy stock with no trades for 5+ minutes in the 15 before the signal was probably halted (a limit up/down pause lasts 5 minutes): no call. |
+
+These rules limit losses and bad fills; they do not create an edge.
+
+## Claude's second opinion
+
+Each fresh call the rules let through goes to Claude before it is sent. Claude reads what a
+day trader looks at: the call and the backtest's odds, the stock's day so far (5-minute bars
+and the last 15 minutes, VWAP, the day's high and low, the opening range, yesterday's levels,
+the pre-market range, the gap and ATR), the market (SPY), and **today's headlines**, which
+the rules alone cannot read (an offering is not an FDA approval). It answers **take or skip**,
+how confident, whether the news supports the trade, why, and what would make it fail. The
+answer goes out with the call:
+
+```
+AI second opinion (judged live, not tested): SKIP, medium confidence. News against the trade.
+It is fading under VWAP after pricing an offering. Risk: a squeeze above the morning high.
+```
+
+- **Not tested on the past, on purpose**: a language model remembers the market it was
+  trained on, so a backtest of it would be meaningless (D_RESEARCH.md, fact 7). It is judged
+  only forward: the app compares the calls Claude said to take with those it said to skip.
+  It sees only data up to the signal's minute.
+- **Cost**: about 1-3 US cents a call with Claude Opus 5.5 at low effort; with about 15 fresh
+  calls a trading day, roughly $5-15 a month. A cap of $20 a month (`ai.monthly_usd`) inside
+  D's $60 budget stops it; the page shows the month's spend. Claude Sonnet 5.5 costs about
+  half (`ai.model`). It uses the ANTHROPIC_API_KEY already in `.env`.
+- **Speed**: the call waits for the answer at most 40 seconds (`ai.timeout_seconds`), then
+  goes out with "no opinion". If Claude's safety filter declines, the API retries once on
+  another model, as for systems A to C.
+
 ## What happens when (New York time; Sweden is 6 hours later)
 
 - **09:36** (15:36 in Sweden): it picks the day's stocks in play: the top 20 by dollar volume in the first 5 minutes against
   the same minutes of the 14 days before ($5+, ATR $0.50+), as the backtest does.
 - **Every minute to 15:45**: the minute bars so far go through D's setup detectors. A new
-  signal in the trade windows (09:30-12:00 and 15:00-16:00) becomes a call. Fresh calls (the
-  last 2 minutes) go to Telegram [D], at most 8 a day; the page shows all of them.
+  signal in the trade windows (09:30-12:00 and 15:00-16:00) becomes a call. The rules may
+  hold it back; Claude reviews the fresh ones (the last 2 minutes) that pass. Those go to
+  Telegram [D], at most 8 a day; the page shows all of them.
 - **16:20**: each call is scored on the full market's minute bars with the backtest's own
-  exits and costs; a Telegram message gives the day and the record so far.
+  exits and costs; a Telegram message gives the day, the record so far, and how the calls
+  held back and Claude's take and skip calls did.
 
 ## Where to see it
 
@@ -46,6 +94,11 @@ setup needs about 100 calls before its record means much.
 `telegram`, `max_alerts` (8), `fresh_minutes` (2), `risk_per_trade` (0.5% of
 `desk.avanza.capital_sek`, for the size shown).
 
+`rules`: `enabled`, `losses_in_a_row` (3), `daily_loss` (0.02), `news_wait_minutes` (30),
+`fed_cutoff` (13:30), `max_spread_r` (0.25), `halt_minutes` (5), `halt_lookback` (15).
+`ai`: `enabled`, `model` (claude-opus-5-5), `effort` (low), `max_tokens`, `monthly_usd` (20),
+`timeout_seconds` (40).
+
 ## Known limits
 
 - Live prices come from Alpaca's free IEX feed (one exchange, a few percent of all
@@ -54,5 +107,10 @@ setup needs about 100 calls before its record means much.
   scoring uses the full market's bars.
 - News comes from Alpaca's live headlines (available on D's login since 2026); the backtest
   used SEC filings in their place.
+- The day stop and the halt check read the IEX bars, so they can differ a little from the
+  full market's; the scoring after the close uses the full market's.
+- The release dates were collected from the BLS and Fed schedules on 5 Dec 2026 (the Fed
+  calls its calendar tentative). The August 2027 jobs report is missing (not confirmed). Add
+  the next year's dates each December.
 - Avanza cannot short US stocks, and Mini-class courtage and currency exchange cost about
   0.5% each way, so most intraday stops are too close for a trade to pay there.

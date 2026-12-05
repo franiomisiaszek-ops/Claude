@@ -11,9 +11,13 @@ What it does (docs/D_HELPER.md):
   **how sure it is**: the win rate and the average result D2's backtest measured for
   that setup and direction on 2016-2024, after US trading costs and after Avanza's costs
   for this call's size.
+* A trader's rules (papertrader.d.rules: day stop, news calendar, spread, halt) can hold a
+  call back; it is still recorded and scored, but not sent.
+* Each fresh call the rules let through gets Claude's second opinion (papertrader.d.review:
+  take or skip, what the headlines mean, why), sent with the call.
 * After the close it scores every call on the full market's bars with the backtest's
   own exit rules (papertrader.d.backtest.plan_of), so the app shows the helper's live
-  record next to what the backtest promised.
+  record next to what the backtest promised, and whether the rules and Claude helped.
 
 It never places an order: you decide. Honest limits: D2 found no setup that beats chance
 after costs (docs/D_RESEARCH.md), and the odds say so with every call. The live feed is
@@ -53,7 +57,9 @@ from papertrader.d.features import (
     session,
     stocks_in_play,
 )
-from papertrader.d.models import DayCall, HelperDay
+from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
+from papertrader.d.review import Opinion, Reviewer, brief, opinion_line
+from papertrader.d.rules import Hold, calendar_hold, day_stop, halt_hold, spread_hold
 from papertrader.d.scorecard import cards
 from papertrader.d.store import DAILY_SCHEMA, Store
 from papertrader.ingest.timeutil import at_new_york
@@ -264,6 +270,7 @@ class LiveFeed(Protocol):
     def bars(self, symbols: Sequence[str], start: datetime, end: datetime, *,
              full_market: bool = False) -> pl.DataFrame: ...  # fmt: skip
     def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> pl.DataFrame: ...
+    def quotes(self, symbols: Sequence[str]) -> dict[str, tuple[float, float]]: ...
 
 
 class AlpacaFeed:
@@ -305,6 +312,11 @@ class AlpacaFeed:
         for i in range(0, len(wanted), 200):
             fetch(wanted[i : i + 200])
         return bars_frame(rows)
+
+    def quotes(self, symbols: Sequence[str]) -> dict[str, tuple[float, float]]:
+        """The latest (bid, ask) on the live feed (IEX: never tighter than the market's)."""
+        raw = self.live.latest_quotes(sorted(set(symbols)))
+        return {s: (float(q.get("bp") or 0.0), float(q.get("ap") or 0.0)) for s, q in raw.items()}
 
     def news(self, symbols: Sequence[str], start: datetime, end: datetime) -> pl.DataFrame:
         rows = []
@@ -409,13 +421,39 @@ def latest_minute(now: datetime, day: date) -> int:
     return int((now - opens).total_seconds() // 60) - 1
 
 
+@dataclass(frozen=True)
+class Live:
+    """The day so far on the live feed: the setups' first signals (one per setup and stock),
+    the frame they were read from (bars and indicators) and today's headlines."""
+
+    signals: pl.DataFrame
+    frame: pl.DataFrame
+    news: pl.DataFrame
+
+    def bars(self) -> dict[str, Bars]:
+        if self.frame.is_empty():
+            return {}
+        return {
+            str(s): Bars.of(g)
+            for (s,), g in self.frame.partition_by("symbol", as_dict=True).items()
+        }
+
+    def minutes(self) -> dict[str, list[int]]:
+        if self.frame.is_empty():
+            return {}
+        return {
+            str(s): sorted(g["m"].to_list())
+            for (s,), g in self.frame.partition_by("symbol", as_dict=True).items()
+        }
+
+
 def signals_now(store: Store, cfg: DeskConfig, feed: LiveFeed, day: date, now: datetime,
-                in_play: Sequence[str], context: pl.DataFrame, closes: datetime) -> tuple[pl.DataFrame, pl.DataFrame]:  # fmt: skip
-    """The setups' first signals so far today (one per setup and stock), and the frame."""
+                in_play: Sequence[str], context: pl.DataFrame, closes: datetime) -> Live:  # fmt: skip
+    """Everything up to the last finished minute (never a bar after it)."""
     finished = now.replace(second=0, microsecond=0)
     bars = feed.bars([*in_play, "SPY"], at_new_york(day, PRE_START), finished)
     if bars.is_empty():
-        return S.empty(), bars
+        return Live(S.empty(), bars, pl.DataFrame(schema=NEWS_SCHEMA))
     bars = bars.filter(pl.col("ts") < finished)
     stocks = bars.filter(pl.col("symbol").is_in(list(in_play)))
     minutes = session(stocks, day, closes)
@@ -424,13 +462,14 @@ def signals_now(store: Store, cfg: DeskConfig, feed: LiveFeed, day: date, now: d
     since = at_new_york(previous[-1] if previous else day - timedelta(days=1), time(16, 0))
     known: list[str] = list(in_play)
     try:
-        news = news_flags(feed.news(in_play, since, now), day)
+        headlines = feed.news(in_play, since, now)
     except Exception as exc:  # no news: the setups that need news sit out, the others go on
         log.warning("helper: no news", extra={"error": str(exc)[:200]})
-        news, known = news_flags(pl.DataFrame(schema=NEWS_SCHEMA), day), []
+        headlines, known = pl.DataFrame(schema=NEWS_SCHEMA), []
+    news = news_flags(headlines, day)
     frame = frame_for_day(minutes, premarket(stocks, day), context, news, spy, known=known)
     wanted = set(cfg.helper.setups) & set(cfg.research.setups)
-    return S.stock_signals(frame, wanted), frame
+    return Live(S.stock_signals(frame, wanted), frame, headlines)
 
 
 def _flat(day: date, closes: datetime) -> int:
@@ -451,7 +490,7 @@ def describe(call: DayCall, cfg: DeskConfig) -> dict[str, Any]:
             "how": "stop order" if sig["entry"] == "stop" else "now", "exit": EXITS.get(sig["profile"], "")}  # fmt: skip
 
 
-def call_text(call: DayCall, cfg: DeskConfig) -> str:
+def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:
     d, o, sig = describe(call, cfg), call.odds, call.signal
     side = int(sig["side"])
     verb = "BUY" if side == 1 else "SELL SHORT"
@@ -485,13 +524,18 @@ def call_text(call: DayCall, cfg: DeskConfig) -> str:
         else:
             lines.append("Avanza: too expensive a share for that risk.")
         lines.append(f"Verdict: {o['verdict']}.")
+    second = opinion_line(review)
+    if second:
+        lines.append(second)
     return "\n".join(lines)
 
 
 def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, feed: LiveFeed,
-               now: datetime, day: date, closes: datetime) -> dict[str, Any]:  # fmt: skip
-    """One pass of the helper: pick the stocks in play (once a day), then record and
-    announce every new signal."""
+               now: datetime, day: date, closes: datetime,
+               reviewer: Reviewer | None = None) -> dict[str, Any]:  # fmt: skip
+    """One pass of the helper: pick the stocks in play (once a day), then record every new
+    signal as a call. The trader's rules (papertrader.d.rules) may hold a call back; a fresh
+    call they let through gets Claude's second opinion (`reviewer`) and is sent."""
     h = cfg.helper
     m_now = latest_minute(now, day)
     if m_now < minute_of(h.first_call) - 1:
@@ -514,7 +558,8 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         in_play = [row["symbol"] for row in today_rows]
         query = select(DayCall.symbol, DayCall.setup).where(DayCall.day == day)
         seen = {(s, t) for s, t in db.execute(query).all()}
-        sent = len(db.scalars(select(DayCall.id).where(DayCall.day == day, DayCall.alerted)).all())
+        taken = list(db.scalars(select(DayCall).where(DayCall.day == day, DayCall.alerted)).all())
+        db.expunge_all()
     if m_now > minute_of(h.last_call):
         return {"summary": "after the last call", "calls": 0}
     context = _CONTEXT.get(day)
@@ -523,43 +568,105 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         context = today_context(store, cfg, day, prices)
         _CONTEXT.clear()
         _CONTEXT[day] = context
-    signals, _ = signals_now(store, cfg, feed, day, now, in_play, context, closes)
+    live = signals_now(store, cfg, feed, day, now, in_play, context, closes)
     windows = trade_minutes(cfg)
     ctx = {row["symbol"]: row for row in context.to_dicts()}
+    flat = _flat(day, closes)
     new = [
-        s for s in signals.to_dicts()
+        s for s in live.signals.to_dicts()
         if (s["symbol"], s["setup"]) not in seen and window_of(int(s["m"]), windows) == "trade"
-        and s["m"] < _flat(day, closes) and ctx.get(s["symbol"], {}).get("atr")
+        and s["m"] < flat and ctx.get(s["symbol"], {}).get("atr")
     ]  # fmt: skip
-    made, alerted = 0, 0
+    entries: list[tuple[DayCall, dict[str, Any], bool]] = []
+    for sig in sorted(new, key=lambda s: (s["m"], s["symbol"])):
+        fact = ctx[sig["symbol"]]
+        call = DayCall(day=day, symbol=sig["symbol"], setup=sig["setup"], signal=clean(sig),
+                       atr=float(fact["atr"]), adv=float(fact.get("adv") or 0.0), odds={},
+                       alerted=False, status="open")  # fmt: skip
+        plan = describe(call, cfg)
+        size = size_for(plan["entry"], plan["entry"] - int(sig["side"]) * plan["risk"], cfg)
+        odds = odds_for(table, sig["setup"], int(sig["side"]))
+        call.odds = clean({**how_sure(odds, int(sig["side"]), size), "size": size})
+        entries.append((call, plan, sig["m"] >= m_now - h.fresh_minutes + 1))
+    stop = day_stop(taken, live.bars(), cfg, flat) if h.rules.enabled else None
+    holds = _holds(entries, live, feed, cfg, day, stop)
+    rvol = {row["symbol"]: row.get("rvol") for row in today_rows}
+    made = 0
+    sent_ids: list[int] = []
+    briefs: list[tuple[int, str]] = []
     with sessions() as db:
-        for sig in sorted(new, key=lambda s: (s["m"], s["symbol"])):
-            fact = ctx[sig["symbol"]]
-            call = DayCall(day=day, symbol=sig["symbol"], setup=sig["setup"], signal=clean(sig),
-                           atr=float(fact["atr"]), adv=float(fact.get("adv") or 0.0), odds={})  # fmt: skip
-            plan = describe(call, cfg)
-            size = size_for(plan["entry"], plan["entry"] - int(sig["side"]) * plan["risk"], cfg)
-            odds = odds_for(table, sig["setup"], int(sig["side"]))
-            call.odds = clean({**how_sure(odds, int(sig["side"]), size), "size": size})
-            fresh = sig["m"] >= m_now - h.fresh_minutes + 1
-            if fresh and h.telegram and sent + alerted < h.max_alerts:
+        for i, (call, plan, fresh) in enumerate(entries):
+            hold = holds.get(i)
+            if hold is None and fresh and len(taken) + len(sent_ids) < h.max_alerts:
                 call.alerted = True
-                alerted += 1
             db.add(call)
             db.flush()
-            if call.alerted:
-                queue(
-                    db,
-                    "d_helper",
-                    call_text(call, cfg),
-                    dedup_key=f"d-call:{day}:{call.symbol}:{call.setup}",
+            if hold is not None:
+                db.add(CallHold(call_id=call.id, rule=hold.rule, why=hold.why))
+            elif fresh and reviewer is not None:
+                briefs.append(
+                    (
+                        call.id,
+                        brief(call, plan, live.frame, live.news, rvol.get(call.symbol), cfg, day),
+                    )
                 )
+            if call.alerted:
+                sent_ids.append(call.id)
             made += 1
+        if stop is not None and h.telegram:
+            queue(db, "d_helper", f"Day stop at {ny_time(stop.m):%H:%M} New York: {stop.why}. No more calls "
+                  "today (they are still recorded for the helper's record).", dedup_key=f"d-helper-stop:{day}")  # fmt: skip
         db.commit()
+    opinions = reviewer.review(briefs) if reviewer is not None and briefs else {}
+    with sessions() as db:
+        for call_id, opinion in opinions.items():
+            db.add(CallReview(call_id=call_id, **asdict(opinion)))
+        if h.telegram and sent_ids:
+            for call in db.scalars(
+                select(DayCall).where(DayCall.id.in_(sent_ids)).order_by(DayCall.id)
+            ):
+                queue(db, "d_helper", call_text(call, cfg, opinions.get(call.id)),
+                      dedup_key=f"d-call:{day}:{call.symbol}:{call.setup}")  # fmt: skip
+        db.commit()
+    reviewed = sum(o.verdict != "none" for o in opinions.values())
     return {
-        "summary": f"{made} new calls ({alerted} sent), {len(in_play)} stocks in play",
+        "summary": f"{made} new calls ({len(sent_ids)} sent, {len(holds)} held back, {reviewed} reviewed), "
+                   f"{len(in_play)} stocks in play" + (f"; day stop: {stop.why}" if stop else ""),
         "calls": made,
-    }
+    }  # fmt: skip
+
+
+def _holds(entries: Sequence[tuple[DayCall, dict[str, Any], bool]], live: Live, feed: LiveFeed,
+           cfg: DeskConfig, day: date, stop: Any) -> dict[int, Hold]:  # fmt: skip
+    """Which of the new calls the trader's rules hold back, by position in `entries`."""
+    rules = cfg.helper.rules
+    if not rules.enabled:
+        return {}
+    minutes = live.minutes()
+    holds: dict[int, Hold] = {}
+    for i, (call, _, _) in enumerate(entries):
+        m = int(call.signal["m"])
+        hold = calendar_hold(day, m, rules)
+        if hold is None and stop is not None and m + 1 > stop.m:
+            hold = Hold("day_stop", f"day stop at {ny_time(stop.m):%H:%M}: {stop.why}")
+        if hold is None:
+            hold = halt_hold(minutes.get(call.symbol, []), m, rules)
+        if hold is not None:
+            holds[i] = hold
+    check = [i for i, (_, _, fresh) in enumerate(entries) if fresh and i not in holds]
+    if not check:
+        return holds
+    try:
+        quotes = feed.quotes(sorted({entries[i][0].symbol for i in check}))
+    except Exception as exc:  # no quote: the spread rule cannot judge, the call goes on
+        log.warning("helper: no quotes", extra={"error": str(exc)[:200]})
+        quotes = {}
+    for i in check:
+        call, plan, _ = entries[i]
+        hold = spread_hold(quotes.get(call.symbol), plan["risk"], rules)
+        if hold is not None:
+            holds[i] = hold
+    return holds
 
 
 # --------------------------------------------------------------------------- after the close
@@ -614,6 +721,13 @@ def score_day(sessions: sessionmaker[Session], cfg: DeskConfig, feed: LiveFeed, 
         if rec["n"]:
             lines.append(f"Record so far: {rec['n']} calls, won {rec['win']:.0%}, average {rec['avg_r']:+.2f}R "
                          f"after costs (the backtest's average for the same calls: {rec['expected_r']:+.2f}R).")  # fmt: skip
+        split = records(db)
+        if split["held"]["n"]:
+            lines.append(f"The trader's rules so far: held back {_brief(split['held'])}; the calls sent: "
+                         f"{_brief(split['called'])}.")  # fmt: skip
+        if split["take"]["n"] or split["skip"]["n"]:
+            lines.append(f"Claude's second opinion so far: said take {_brief(split['take'])}; said skip "
+                         f"{_brief(split['skip'])}.")  # fmt: skip
         queue(db, "d_helper", "\n".join(lines), dedup_key=f"d-helper-day:{day}")
         db.commit()
     return {"summary": lines[0], "scored": len(scored)}
@@ -624,7 +738,34 @@ def record(db: Session, setup: str | None = None) -> dict[str, Any]:
     query = select(DayCall).where(DayCall.status == "scored")
     if setup:
         query = query.where(DayCall.setup == setup)
-    calls = [c for c in db.scalars(query).all() if c.outcome]
+    return _record([c for c in db.scalars(query).all() if c.outcome])
+
+
+def records(db: Session) -> dict[str, Any]:
+    """The live record split two ways: the calls sent against those a rule held back (and
+    per rule), and the calls Claude said to take against those it said to skip."""
+    calls = [
+        c for c in db.scalars(select(DayCall).where(DayCall.status == "scored")).all() if c.outcome
+    ]
+    holds = {h.call_id: h.rule for h in db.scalars(select(CallHold)).all()}
+    verdicts = {r.call_id: r.verdict for r in db.scalars(select(CallReview)).all()}
+    return {
+        "called": _record([c for c in calls if c.alerted]),
+        "held": _record([c for c in calls if c.id in holds]),
+        "by_rule": {rule: _record([c for c in calls if holds.get(c.id) == rule])
+                    for rule in sorted(set(holds.values()))},
+        "take": _record([c for c in calls if verdicts.get(c.id) == "take"]),
+        "skip": _record([c for c in calls if verdicts.get(c.id) == "skip"]),
+    }  # fmt: skip
+
+
+def _brief(rec: dict[str, Any]) -> str:
+    if not rec["n"]:
+        return "none yet"
+    return f"{rec['n']} calls, average {rec['avg_r']:+.2f}R"
+
+
+def _record(calls: Sequence[DayCall]) -> dict[str, Any]:
     if not calls:
         return {"n": 0}
     rs = [float(c.outcome["r"]) for c in calls if c.outcome]
@@ -634,6 +775,6 @@ def record(db: Session, setup: str | None = None) -> dict[str, Any]:
 
 
 __all__ = [
-    "AlpacaFeed", "LiveFeed", "NotReady", "Odds", "backtest_files", "call_text", "choose", "describe",
-    "how_sure", "load_odds", "record", "run_minute", "score_day", "size_for", "wilson",
+    "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "backtest_files", "call_text", "choose", "describe",
+    "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for", "wilson",
 ]  # fmt: skip

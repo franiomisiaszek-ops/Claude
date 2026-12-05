@@ -10,7 +10,17 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Date, Float, Integer, MetaData, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Date,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from papertrader.db.base import NAMING_CONVENTION
@@ -90,8 +100,42 @@ class DayCall(DBase):
     atr: Mapped[float] = mapped_column(Float)
     adv: Mapped[float] = mapped_column(Float, default=0.0)
     odds: Mapped[dict[str, Any]] = mapped_column(JSON)  # what the backtest says, and the size
-    alerted: Mapped[bool] = mapped_column(default=False)
+    alerted: Mapped[bool] = mapped_column(default=False)  # a call to take (sent if Telegram is on)
     status: Mapped[str] = mapped_column(
         String(16), default="open"
     )  # open | scored | no_fill | no_data
     outcome: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class CallHold(DBase):
+    """A helper call one of the trader's rules held back (papertrader.d.rules): recorded and
+    scored like the others, sent to no one."""
+
+    __tablename__ = "d_call_holds"
+    __table_args__ = (UniqueConstraint("call_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    call_id: Mapped[int] = mapped_column(ForeignKey("d_calls.id"), index=True)
+    rule: Mapped[str] = mapped_column(String(16))  # day_stop | calendar | spread | halt
+    why: Mapped[str] = mapped_column(String(300))
+
+
+class CallReview(DBase):
+    """Claude's second opinion on a helper call (papertrader.d.review), made before the call
+    was sent. Judged only on its live record: take versus skip, after the close."""
+
+    __tablename__ = "d_call_reviews"
+    __table_args__ = (UniqueConstraint("call_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    call_id: Mapped[int] = mapped_column(ForeignKey("d_calls.id"), index=True)
+    made_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    model: Mapped[str] = mapped_column(String(64))
+    verdict: Mapped[str] = mapped_column(String(8))  # take | skip | none (no answer)
+    confidence: Mapped[str | None] = mapped_column(String(8))  # low | medium | high
+    news: Mapped[str | None] = mapped_column(String(8))  # supports | against | mixed | none
+    why: Mapped[str | None] = mapped_column(Text)
+    risk: Mapped[str | None] = mapped_column(Text)  # what would make it wrong
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    error: Mapped[str | None] = mapped_column(String(300))

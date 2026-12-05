@@ -89,3 +89,16 @@ desk:
     fx_fee: 0.0025             # each currency exchange
     max_cost_r: 0.25           # worth copying only if costs are at most a quarter of the risk
     max_position: 0.50
+  helper:                      # the day-trading helper (docs/D_HELPER.md); the defaults are shown
+    rules:                     # a trader's rules: a call held back is still recorded and scored
+      enabled: true
+      losses_in_a_row: 3       # no more calls today after 3 losing calls in a row...
+      daily_loss: 0.02         # ...or once they lost 2% of the money (at 0.5% risk a call: -4R)
+      news_wait_minutes: 30    # inflation (CPI) and jobs-report days: no calls before 10:00
+      fed_cutoff: "13:30"      # Fed decision days (14:00 New York): no calls from 13:30
+      max_spread_r: 0.25       # skip when the live spread is over a quarter of the risk
+    ai:                        # Claude's second opinion on each fresh call (ANTHROPIC_API_KEY)
+      enabled: true
+      model: claude-opus-5-5   # claude-sonnet-5-5 costs about half
+      effort: low              # quick: a late answer is no help
+      monthly_usd: 20          # its own cap inside the monthly budget above

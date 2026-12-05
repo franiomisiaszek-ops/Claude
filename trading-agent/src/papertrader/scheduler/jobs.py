@@ -861,6 +861,27 @@ class Jobs:
             self._helper_feed = feed
         return feed
 
+    def _helper_reviewer(self) -> Any:
+        """Claude's second opinion on the helper's calls, on its own monthly cap inside D's
+        budget (desk.helper.ai). None when it is off or there is no ANTHROPIC_API_KEY."""
+        from papertrader.d.review import PURPOSE, ClaudeReviewer
+
+        ai = self.config.desk.helper.ai
+        if not ai.enabled or self._anthropic() is None:
+            return None
+
+        def make() -> ClaudeClient:
+            api = self._anthropic()
+            if api is None:
+                raise JobFailed("ANTHROPIC_API_KEY is not set in .env")
+            if hasattr(api, "with_options"):  # a late answer is no help: short timeout, one retry
+                api = api.with_options(timeout=ai.timeout_seconds, max_retries=1)
+            budget = self.config.budget.model_copy(update={"monthly_usd": ai.monthly_usd})
+            governor = CostGovernor(self.sessions, budget, only=(PURPOSE,))
+            return ClaudeClient(api, self.sessions, budget, governor)
+
+        return ClaudeReviewer(make, ai)
+
     def _helper_day(self) -> tuple[date, datetime]:
         day = new_york_date(self.now())
         trading = self.trading_day(day)
@@ -879,7 +900,7 @@ class Jobs:
         day, closes = self._helper_day()
         try:
             return run_minute(self.sessions, Store(self.runtime.settings.d_store), desk, self._helper(),
-                              self.now(), day, closes)  # fmt: skip
+                              self.now(), day, closes, self._helper_reviewer())  # fmt: skip
         except NotReady as exc:
             raise JobSkipped(str(exc)) from exc
 

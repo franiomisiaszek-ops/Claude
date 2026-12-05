@@ -3,24 +3,35 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 
 from sqlalchemy import func, select
 
+from papertrader.d.events import NAMES as EVENT_NAMES
+from papertrader.d.events import events_on, known_until
 from papertrader.d.features import ny_time
-from papertrader.d.helper import NAMES, describe, record
-from papertrader.d.models import DayCall, HelperDay
-from papertrader.ingest.timeutil import new_york_date
+from papertrader.d.helper import NAMES, describe, record, records
+from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
+from papertrader.d.review import PURPOSE
+from papertrader.db.models import ApiUsage
+from papertrader.ingest.timeutil import NEW_YORK, at_new_york, new_york_date
 
 GRADE_CLASS = {"HIGH": "ok", "MEDIUM": "warn", "LOW": "bad", "UNKNOWN": "bad"}
+RULES = {
+    "day_stop": "day stop",
+    "calendar": "news calendar",
+    "spread": "wide spread",
+    "halt": "halt",
+}
 
 
 def _num(x: Any) -> float | None:
     return float(x) if isinstance(x, int | float) and not math.isnan(float(x)) else None
 
 
-def _call(c: DayCall, cfg: Any) -> dict[str, Any]:
+def _call(c: DayCall, cfg: Any, hold: CallHold | None = None,
+          review: CallReview | None = None) -> dict[str, Any]:  # fmt: skip
     plan, o, side = describe(c, cfg), c.odds or {}, int(c.signal["side"])
     out = c.outcome or {}
     size = o.get("size") or {}
@@ -34,7 +45,15 @@ def _call(c: DayCall, cfg: Any) -> dict[str, Any]:
         "shares": size.get("shares", 0), "position_sek": _num(size.get("position_sek")), "verdict": o.get("verdict", ""),
         "alerted": c.alerted, "status": c.status, "r": _num(out.get("r")), "r_avanza": _num(out.get("avanza_r")),
         "reason": out.get("reason"),
+        "held": RULES.get(hold.rule, hold.rule) if hold else None, "held_why": hold.why if hold else None,
+        "ai": None if review is None else {"verdict": review.verdict, "confidence": review.confidence,
+                                           "news": review.news, "why": review.why, "risk": review.risk,
+                                           "error": review.error},
     }  # fmt: skip
+
+
+def _clean(rec: dict[str, Any]) -> dict[str, Any]:
+    return {k: _num(v) if isinstance(v, float) else v for k, v in rec.items()}
 
 
 def day_desk(view: Any, now: datetime) -> dict[str, Any]:
@@ -48,8 +67,19 @@ def day_desk(view: Any, now: datetime) -> dict[str, Any]:
         calls = db.scalars(
             select(DayCall).where(DayCall.day == day).order_by(DayCall.id.desc())
         ).all()
-        rows = [_call(c, cfg) for c in calls]
-        overall = {k: _num(v) if isinstance(v, float) else v for k, v in record(db).items()}
+        ids = [c.id for c in calls]
+        holds = {
+            h.call_id: h for h in db.scalars(select(CallHold).where(CallHold.call_id.in_(ids)))
+        }
+        reviews = {
+            r.call_id: r for r in db.scalars(select(CallReview).where(CallReview.call_id.in_(ids)))
+        }
+        rows = [_call(c, cfg, holds.get(c.id), reviews.get(c.id)) for c in calls]
+        overall = _clean(record(db))
+        split = records(db)
+        month = at_new_york(now.astimezone(NEW_YORK).date().replace(day=1), time(0))
+        spent = db.scalar(select(func.coalesce(func.sum(ApiUsage.cost_usd), 0.0)).where(
+            ApiUsage.purpose == PURPOSE, ApiUsage.ts >= month))  # fmt: skip
         setups = sorted(
             {
                 c
@@ -76,4 +106,8 @@ def day_desk(view: Any, now: datetime) -> dict[str, Any]:
                  for o in odds],
         "capital": cfg.avanza.capital_sek, "risk": cfg.helper.risk_per_trade, "late": cfg.research.copy_delay,
         "enabled": cfg.helper.enabled,
+        "rules": cfg.helper.rules, "events": [EVENT_NAMES[k] for k in events_on(day)], "events_until": known_until(),
+        "split": {k: _clean(v) for k, v in split.items() if k != "by_rule"},
+        "by_rule": [{"rule": RULES.get(k, k), **_clean(v)} for k, v in split["by_rule"].items()],
+        "ai": cfg.helper.ai, "ai_spent": float(spent or 0.0),
     }  # fmt: skip

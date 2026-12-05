@@ -937,10 +937,48 @@ HELPER_SETUPS: tuple[str, ...] = (
 )  # fmt: skip
 
 
+class HelperRules(_Strict):
+    """What an experienced day trader does on top of the setups (papertrader.d.rules). A
+    call a rule holds back is still recorded and scored, so the app shows whether the rule
+    helped."""
+
+    enabled: bool = True
+    losses_in_a_row: int = Field(default=3, ge=1)  # no more calls today after this many losers
+    daily_loss: Fraction = (
+        0.02  # ...or after losing this share of the money (risk_per_trade a call)
+    )
+    news_wait_minutes: int = Field(
+        default=30, ge=0, le=120
+    )  # CPI and jobs days: none this long after the open
+    fed_cutoff: time = time(13, 30)  # Fed decision days (14:00): no calls from this time on
+    max_spread_r: float = Field(
+        default=0.25, gt=0
+    )  # live spread wider than this share of the risk: skip
+    halt_minutes: int = Field(
+        default=5, ge=2
+    )  # no trades this long on a busy stock: probably halted
+    halt_lookback: int = Field(default=15, ge=5)  # ...within this many minutes before the signal
+
+
+class HelperAI(_Strict):
+    """Claude's second opinion on each fresh call (papertrader.d.review): take or skip, what
+    the headlines mean for the trade, and why. Not tested on the past (a language model
+    remembers it); judged only on its live record. Needs ANTHROPIC_API_KEY."""
+
+    enabled: bool = True
+    model: str = "claude-opus-5-5"
+    effort: Effort = "low"  # a quick read: the call is time-sensitive
+    max_tokens: int = Field(default=4000, ge=1000, le=MAX_OUTPUT_TOKENS)
+    monthly_usd: float = Field(default=20.0, gt=0)  # its own cap inside D's budget
+    timeout_seconds: int = Field(default=40, ge=10, le=120)  # a later answer is no help
+
+
 class DeskHelper(_Strict):
     """The day-trading helper (papertrader.d.helper): live calls from D's stock setups, each
     with the odds D2's backtest measured for it. It never places an order: you decide."""
 
+    rules: HelperRules = HelperRules()
+    ai: HelperAI = HelperAI()
     enabled: bool = True
     first_call: time = time(9, 36)  # New York: the stocks in play are picked at the first run
     last_call: time = time(15, 45)
