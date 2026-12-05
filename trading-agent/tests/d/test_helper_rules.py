@@ -127,7 +127,7 @@ def test_the_brief_shows_only_what_was_known() -> None:
     cfg = DeskConfig()
     c = DayCall(day=DAY, symbol="X", setup="gap_go", signal=signal(m=10), atr=3.0, adv=5e8,
                 odds={"n": 1355, "win": 0.48, "avg_r": 0.02, "grade": "LOW", "verdict": "no proven edge"})  # fmt: skip
-    plan = {"entry": 101.0, "stop": 99.0, "target": 105.0, "risk": 2.0, "by": "15:58", "how": "now",
+    plan = {"entry": 101.0, "stop": 99.0, "target": 105.0, "risk": 2.0, "by": "15:58", "out": "15:58", "how": "now",
             "exit": "out at the target"}  # fmt: skip
     news = pl.DataFrame({
         "symbol": ["X", "X", "Y"],

@@ -20,6 +20,7 @@ from papertrader.d.features import session
 from papertrader.d.helper import (
     NotReady,
     Odds,
+    avanza_steps,
     call_text,
     choose,
     how_sure,
@@ -165,6 +166,45 @@ def test_the_size_and_what_avanza_costs() -> None:
     assert long["avanza_r"] == pytest.approx(0.2 - 0.75) and long["grade"] == "MEDIUM"
     assert how_sure(odds, -1, size)["avanza_r"] is None
     assert how_sure(None, 1, size)["grade"] == "UNKNOWN"
+
+
+def test_how_to_copy_a_call_on_avanza() -> None:
+    cfg = DeskConfig()
+    odds = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 0.2, 0.25, 0.1, -0.2, 0.1, 2.0, False, "f")
+
+    def make(side: int = 1, entry: str = "next", profile: str = "PRO", stop: float = 98.0,
+             level: float | None = None, end_m: int = 388, shares_at: float = 100.0) -> DayCall:  # fmt: skip
+        sig = {"symbol": "X", "setup": "gap_go", "m": 10, "side": side, "entry": entry,
+               "level": level, "stop": stop, "stop_atr": None, "target": None, "target_r": 2.0,
+               "profile": profile, "end_m": end_m, "ref": 100.0}  # fmt: skip
+        size = size_for(shares_at, stop, cfg)
+        return DayCall(day=DAY, symbol="X", setup="gap_go", signal=sig, atr=1.0, adv=5e8,
+                       odds={**how_sure(odds, side, size), "size": size})  # fmt: skip
+
+    now = avanza_steps(make(), cfg)  # 09:41 New York is 15:41 in Stockholm in January
+    assert now == [
+        "Buy (Köp) 2 X, limit $100.20, valid today. Not filled by 15:44: delete it, don't chase.",
+        "Once bought: stop loss order to SELL (Sälj) 2 when the last price is at or below $98.00, "
+        "limit $97.60, valid today.",
+        "At $102.00 (+1R): delete the stop loss, sell 1, and put a new stop loss on the other 1 "
+        "at $100.00 (your entry).",
+        "At $104.00 (the target): delete the stop loss and sell the rest.",
+        "By 21:58 at the latest: delete the stop loss and sell what is left.",
+    ]
+    breakout = avanza_steps(make(entry="stop", level=101.0, stop=100.0, profile="EOD",
+                                 end_m=150, shares_at=101.0), cfg)  # fmt: skip
+    assert breakout[0].startswith(
+        "Stop loss order to BUY (Köp) 4 X when the last price is at or above $101.00, limit $101.10"
+    )
+    assert breakout[0].endswith("Not bought by 18:00: delete it.")  # the noon cut-off
+    assert breakout[-1].startswith("By 21:58")  # a filled stop order runs to 15:58 (plan_of)
+    assert "+1R" not in " ".join(breakout)
+    assert avanza_steps(make(side=-1, stop=102.0), cfg) == []  # an ISK cannot short
+    assert avanza_steps(make(stop=60.0), cfg) == []  # no whole share fits the risk
+    text = call_text(make(entry="stop", level=101.0, stop=100.0, profile="EOD", end_m=150,
+                          shares_at=101.0), cfg)  # fmt: skip
+    assert "only if it trades there by 12:00" in text and "out by 15:58" in text
+    assert "On Avanza (your time):\n1. Stop loss order to BUY" in text and "\n4. By 21:58" in text
 
 
 # --------------------------------------------------------------------------- live

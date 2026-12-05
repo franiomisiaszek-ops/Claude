@@ -116,7 +116,7 @@ def brief(call: DayCall, plan: dict[str, Any], frame: pl.DataFrame, news: pl.Dat
         f"Entry {entry}; stop {_f(plan['stop'])} (risk {_f(risk)} a share, "
         f"{risk / plan['entry']:.1%} of the price); "
         + (f"target {_f(target)} ({abs(target - plan['entry']) / risk:.1f}R); " if target else "no fixed target; ")
-        + f"out by {plan['by']} at the latest ({plan['exit']}).",
+        + f"out by {plan['out']} at the latest ({plan['exit']}).",
     ]  # fmt: skip
     if odds.get("n"):
         lines.append(

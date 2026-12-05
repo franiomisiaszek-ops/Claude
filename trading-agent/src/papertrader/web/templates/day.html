@@ -40,11 +40,15 @@
       {% if c.held %}<p class="small muted">{{ c.held_why[:1]|upper }}{{ c.held_why[1:] }}. Recorded and scored, but not a call to take.</p>{% endif %}
       <p class="small">
         {% if c.how == 'stop order' %}{{ c.action|lower|capitalize }} stop at <b>{{ c.entry|money }}</b> (only if it trades there by {{ c.by }}){% else %}{{ c.action|lower|capitalize }} at about <b>{{ c.entry|money }}</b>{% endif %};
-        stop <b>{{ c.stop|money }}</b>{% if c.target is not none %}; target <b>{{ c.target|money }}</b>{% endif %}; out by {{ c.by }}. {{ c.exit[:1]|upper }}{{ c.exit[1:] }}.
+        stop <b>{{ c.stop|money }}</b>{% if c.target is not none %}; target <b>{{ c.target|money }}</b>{% endif %}; out by {{ c.out }}. {{ c.exit[:1]|upper }}{{ c.exit[1:] }}.
       </p>
       {% if c.win is not none %}
       <p class="small">Backtest: won <b>{{ c.win|pct(0, false) }}</b> ({{ c.win_lo|pct(0, false) }}–{{ c.win_hi|pct(0, false) }}) of {{ '{:,}'.format(c.n) }} trades; average {{ r(c.avg_r) }} after costs, {{ r(c.late_r) }} entered {{ desk.late }} minutes late.
         {% if c.action == 'SHORT' %}Avanza: shorting is not possible there.{% elif c.shares %}Avanza: {{ c.shares }} shares (about {{ '{:,.0f}'.format(c.position_sek) }} SEK), about {{ r(c.avanza_r) }} a trade after courtage and exchange.{% endif %}</p>
+      {% endif %}
+      {% if c.steps %}
+      <details class="small"><summary>On Avanza (your time)</summary>
+        <ol>{% for step in c.steps %}<li>{{ step }}</li>{% endfor %}</ol></details>
       {% endif %}
       {% if c.ai %}
       <p class="small">{% if c.ai.verdict == 'none' %}<span class="muted">Claude: no opinion ({{ c.ai.error }}).</span>{% else %}

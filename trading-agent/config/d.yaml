@@ -89,6 +89,9 @@ desk:
     fx_fee: 0.0025             # each currency exchange
     max_cost_r: 0.25           # worth copying only if costs are at most a quarter of the risk
     max_position: 0.50
+    limit_slack_r: 0.10        # the helper's Avanza orders: buy limit 0.1R above the price...
+    stop_slack_r: 0.20         # ...and the stop loss's sell limit 0.2R below the stop, so they fill
+    timezone: Europe/Stockholm # times in those steps (Avanza's clock)
   helper:                      # the day-trading helper (docs/D_HELPER.md); the defaults are shown
     rules:                     # a trader's rules: a call held back is still recorded and scored
       enabled: true

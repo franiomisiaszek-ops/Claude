@@ -27,6 +27,34 @@ still worth having as practice, and as a free live test: every call is scored af
 close, and the app shows the helper's live record next to what the backtest expected. A
 setup needs about 100 calls before its record means much.
 
+## Copying a call on Avanza
+
+Each long call that fits your Avanza money ends with the orders to place, in your time
+(`desk.avanza.timezone`, Stockholm). For example:
+
+```
+On Avanza (your time):
+1. Buy (Köp) 2 NVDA, limit $120.20, valid today. Not filled by 16:14: delete it, don't chase.
+2. Once bought: stop loss order to SELL (Sälj) 2 when the last price is at or below $118.00, limit $117.60, valid today.
+3. At $122.00 (+1R): delete the stop loss, sell 1, and put a new stop loss on the other 1 at $120.00 (your entry).
+4. At $124.00 (the target): delete the stop loss and sell the rest.
+5. By 21:58 at the latest: delete the stop loss and sell what is left.
+```
+
+- A breakout call ("BUY STOP") starts with a stop loss order set to **buy** when the price
+  rises to the level; delete it if it has not bought by the cut-off.
+- The buy limit is 0.1R above the price and the stop loss's sell limit 0.2R below the stop
+  (`limit_slack_r`, `stop_slack_r`), so both fill on a fast move. "Don't chase" means the
+  backtest's late-entry numbers are for 3 minutes late, not more.
+- Avanza's stop loss works on US stocks only in regular hours (15:30-22:00 your time), and
+  you accept its terms once before the first one. It does not trigger while a sell order is
+  out on the same shares, so the target and the time stop are sold by hand after deleting it.
+  Not confirmed: that Avanza's stop loss can **buy** (its help pages were out of reach when
+  this was written). If the app only offers a sell, buy by hand once the price trades at
+  the level.
+- Shorts say "shorting is not possible there", and a share too expensive for the risk gets no
+  steps. Calls held back by a rule show no steps in the app.
+
 ## A trader's rules
 
 What experienced day traders do besides spotting patterns: cutting the day short, staying
@@ -92,7 +120,8 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
 
 `enabled`, `first_call` (09:36), `last_call` (15:45), `score_time` (16:20), `setups`,
 `telegram`, `max_alerts` (8), `fresh_minutes` (2), `risk_per_trade` (0.5% of
-`desk.avanza.capital_sek`, for the size shown).
+`desk.avanza.capital_sek`, for the size shown). The Avanza steps use `desk.avanza`:
+`limit_slack_r` (0.10), `stop_slack_r` (0.20), `timezone` (Europe/Stockholm).
 
 `rules`: `enabled`, `losses_in_a_row` (3), `daily_loss` (0.02), `news_wait_minutes` (30),
 `fed_cutoff` (13:30), `max_spread_r` (0.25), `halt_minutes` (5), `halt_lookback` (15).

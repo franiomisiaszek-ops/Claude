@@ -665,6 +665,10 @@ def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: 
         assert "2 calls, won 50%" in page  # the live record
         assert "held back: wide spread" in page and "0.40R of the $0.50 risk" in page
         assert (
+            page.count("On Avanza (your time)") == 1
+        )  # the sent call's orders, not the held one's
+        assert "Buy (Köp) 2 NVDA, limit $120.20" in page and "limit $117.60" in page
+        assert (
             "Claude:" in page
             and "SKIP" in page
             and "Fading under VWAP" in page

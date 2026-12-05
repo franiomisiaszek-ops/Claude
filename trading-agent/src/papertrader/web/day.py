@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from papertrader.d.events import NAMES as EVENT_NAMES
 from papertrader.d.events import events_on, known_until
 from papertrader.d.features import ny_time
-from papertrader.d.helper import NAMES, describe, record, records
+from papertrader.d.helper import NAMES, avanza_steps, describe, record, records
 from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
 from papertrader.d.review import PURPOSE
 from papertrader.db.models import ApiUsage
@@ -38,7 +38,7 @@ def _call(c: DayCall, cfg: Any, hold: CallHold | None = None,
     return {
         "at": f"{ny_time(int(c.signal['m']) + 1):%H:%M}", "symbol": c.symbol, "setup": NAMES.get(c.setup, c.setup),
         "action": "BUY" if side == 1 else "SHORT", "how": plan["how"], "entry": plan["entry"], "stop": plan["stop"],
-        "target": plan["target"], "by": plan["by"], "exit": plan["exit"], "grade": o.get("grade", "UNKNOWN"),
+        "target": plan["target"], "by": plan["by"], "out": plan["out"], "exit": plan["exit"], "grade": o.get("grade", "UNKNOWN"),
         "grade_class": GRADE_CLASS.get(o.get("grade", "UNKNOWN"), "bad"), "win": _num(o.get("win")),
         "win_lo": _num(o.get("win_lo")), "win_hi": _num(o.get("win_hi")), "n": o.get("n"),
         "avg_r": _num(o.get("avg_r")), "late_r": _num(o.get("late_r")), "avanza_r": _num(o.get("avanza_r")),
@@ -46,6 +46,7 @@ def _call(c: DayCall, cfg: Any, hold: CallHold | None = None,
         "alerted": c.alerted, "status": c.status, "r": _num(out.get("r")), "r_avanza": _num(out.get("avanza_r")),
         "reason": out.get("reason"),
         "held": RULES.get(hold.rule, hold.rule) if hold else None, "held_why": hold.why if hold else None,
+        "steps": [] if hold else avanza_steps(c, cfg),
         "ai": None if review is None else {"verdict": review.verdict, "confidence": review.confidence,
                                            "news": review.news, "why": review.why, "risk": review.risk,
                                            "error": review.error},

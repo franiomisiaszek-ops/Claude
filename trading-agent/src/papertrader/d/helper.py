@@ -7,7 +7,8 @@ What it does (docs/D_HELPER.md):
   14 days before, $5+, ATR $0.50+, the top 20.
 * Every minute until 15:45 it reads the minute bars so far, runs D's setup detectors
   (papertrader.d.setups: the backtest's own code) and turns each new signal into a call:
-  what to do, the stop, the target, the time stop, a size for your Avanza money, and
+  what to do, the stop, the target, the time stop, a size for your Avanza money, the
+  orders to place on Avanza step by step (`avanza_steps`), and
   **how sure it is**: the win rate and the average result D2's backtest measured for
   that setup and direction on 2016-2024, after US trading costs and after Avanza's costs
   for this call's size.
@@ -36,6 +37,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from sqlalchemy import select
@@ -486,8 +488,70 @@ def describe(call: DayCall, cfg: DeskConfig) -> dict[str, Any]:
     target = sig["target"] if sig["target"] is not None else (
         entry + side * sig["target_r"] * risk if sig["target_r"] is not None else None)  # fmt: skip
     end = ny_time(min(int(sig["end_m"]), S.FLAT))
+    out = (
+        ny_time(S.FLAT) if sig["entry"] == "stop" else end
+    )  # as plan_of: a stop order runs to 15:58
     return {"entry": entry, "stop": stop, "target": target, "risk": risk, "by": f"{end:%H:%M}",
-            "how": "stop order" if sig["entry"] == "stop" else "now", "exit": EXITS.get(sig["profile"], "")}  # fmt: skip
+            "out": f"{out:%H:%M}", "how": "stop order" if sig["entry"] == "stop" else "now",
+            "exit": EXITS.get(sig["profile"], "")}  # fmt: skip
+
+
+def _clock(day: date, m: int, zone: str) -> str:
+    """The start of bar `m` on `day`, on the clock of `zone`."""
+    return f"{at_new_york(day, ny_time(m)).astimezone(ZoneInfo(zone)):%H:%M}"
+
+
+def avanza_steps(call: DayCall, cfg: DeskConfig) -> list[str]:
+    """How to copy a long call by hand on Avanza, order by order, on your clock
+    (`avanza.timezone`). Empty for a short (an ISK cannot short) or when no whole share fits.
+
+    Avanza's stop loss works on US stocks in regular hours, and it does not trigger while a
+    sell order is out on the same shares, so the target and the time stop are sold by hand
+    after deleting it. The limits sit a little past the price (`limit_slack_r`,
+    `stop_slack_r`) so the orders fill on a fast move."""
+    sig, av = call.signal, cfg.avanza
+    n = int(((call.odds or {}).get("size") or {}).get("shares") or 0)
+    if int(sig["side"]) != 1 or n <= 0:
+        return []
+    d = describe(call, cfg)
+    entry, stop, target, risk = d["entry"], d["stop"], d["target"], d["risk"]
+    buy = math.ceil(round((entry + av.limit_slack_r * risk) * 100, 6)) / 100
+    sell = max(0.01, math.floor(round((stop - av.stop_slack_r * risk) * 100, 6)) / 100)
+    signal_m, end_m = int(sig["m"]), min(int(sig["end_m"]), S.FLAT)
+    out_m = S.FLAT if d["how"] == "stop order" else end_m
+    if d["how"] == "stop order":
+        first = (
+            f"Stop loss order to BUY (Köp) {n} {call.symbol} when the last price is at or above "
+            f"${entry:,.2f}, limit ${buy:,.2f}, valid today. Not bought by "
+            f"{_clock(call.day, end_m, av.timezone)}: delete it."
+        )
+    else:
+        late = _clock(call.day, signal_m + 1 + cfg.research.copy_delay, av.timezone)
+        first = (
+            f"Buy (Köp) {n} {call.symbol}, limit ${buy:,.2f}, valid today. Not filled by "
+            f"{late}: delete it, don't chase."
+        )
+    steps = [
+        first,
+        f"Once bought: stop loss order to SELL (Sälj) {n} when the last price is at "
+        f"or below ${stop:,.2f}, limit ${sell:,.2f}, valid today.",
+    ]
+    half = n // 2 if sig["profile"] == "PRO" else 0
+    if half:
+        steps.append(
+            f"At ${entry + risk:,.2f} (+1R): delete the stop loss, sell {half}, and put a "
+            f"new stop loss on the other {n - half} at ${entry:,.2f} (your entry)."
+        )
+    if target is not None:
+        steps.append(
+            f"At ${target:,.2f} (the target): delete the stop loss and sell"
+            + (" the rest." if half else ".")
+        )
+    steps.append(
+        f"By {_clock(call.day, out_m, av.timezone)} at the latest: delete the stop loss "
+        "and sell what is left."
+    )
+    return steps
 
 
 def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:
@@ -502,7 +566,7 @@ def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | Non
         entry
         + f"; stop ${d['stop']:,.2f}"
         + (f"; target ${d['target']:,.2f}" if d["target"] is not None else "")
-        + f"; out by {d['by']} at the latest. {d['exit'].capitalize()}.",
+        + f"; out by {d['out']} at the latest. {d['exit'].capitalize()}.",
     ]
     if o.get("grade") == "UNKNOWN":
         lines.append(f"How sure: UNKNOWN ({o['verdict']}).")
@@ -523,6 +587,10 @@ def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | Non
             )  # fmt: skip
         else:
             lines.append("Avanza: too expensive a share for that risk.")
+        steps = avanza_steps(call, cfg)
+        if steps:
+            lines.append("On Avanza (your time):")
+            lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
         lines.append(f"Verdict: {o['verdict']}.")
     second = opinion_line(review)
     if second:
@@ -775,6 +843,6 @@ def _record(calls: Sequence[DayCall]) -> dict[str, Any]:
 
 
 __all__ = [
-    "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "backtest_files", "call_text", "choose", "describe",
+    "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text", "choose", "describe",
     "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for", "wilson",
 ]  # fmt: skip

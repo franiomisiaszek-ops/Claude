@@ -818,6 +818,17 @@ class DeskAvanza(_Strict):
     fx_fee: Fraction = 0.0025  # per currency exchange: once to buy, once to sell
     max_cost_r: Fraction = 0.25  # a trade is worth copying only if costs are at most this x risk
     max_position: Fraction = 0.50  # of the capital
+    # The helper's step-by-step Avanza orders: limits this far past the price, in R, so the
+    # buy and the stop loss fill; times in this zone (Avanza's clock).
+    limit_slack_r: float = Field(default=0.10, ge=0, le=1)
+    stop_slack_r: float = Field(default=0.20, ge=0, le=1)
+    timezone: str = "Europe/Stockholm"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, value: str) -> str:
+        ZoneInfo(value)
+        return value
 
 
 D_SETUPS: tuple[str, ...] = (
