@@ -6,16 +6,22 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
 from papertrader.config import DeskConfig, HelperAI, HelperRules
+from papertrader.d import helper as H
 from papertrader.d import rules as R
+from papertrader.d.backtest import plan_of
 from papertrader.d.events import EVENTS, events_on, known_until
-from papertrader.d.exits import Bars
+from papertrader.d.exits import Bars, simulate
+from papertrader.d.features import ny_time
+from papertrader.d.helper import size_for
 from papertrader.d.models import DayCall
 from papertrader.d.review import ClaudeReviewer, SecondOpinion, brief, opinion_line
+from papertrader.ingest.timeutil import at_new_york
 from papertrader.llm.client import LLMError, LLMResult
 from papertrader.llm.pricing import Usage
 
@@ -106,6 +112,68 @@ def test_the_day_stop() -> None:
     )  # 1% at 0.5% a call: -2R
     stop = R.day_stop([call(1, "A"), call(2, "B")], live, strict, 388)
     assert stop is not None and "lost" in stop.why
+
+
+# --------------------------------------------------------------------------- time to sell
+
+
+def upto(b: Bars, m: int) -> Bars:
+    """The live bars as the helper sees them after bar `m` closes."""
+    k = b.m.index(m) + 1
+    return Bars(b.m[:k], b.open[:k], b.high[:k], b.low[:k], b.close[:k])
+
+
+def sent(symbol: str, profile: str = "TARGET", side: int = 1, end_m: int = 388) -> DayCall:
+    c = call(1, symbol)
+    c.signal = {**signal(side=side, stop=99.0 if side == 1 else 101.0), "symbol": symbol,
+                "profile": profile, "end_m": end_m}  # fmt: skip
+    c.odds = {"size": size_for(100.0, 99.0, DeskConfig())}  # 5 shares at 1% risk
+    return c
+
+
+def test_time_to_sell_messages() -> None:
+    cfg = DeskConfig()
+
+    def told(c: DayCall, closes: list[float], m_now: int) -> dict[str, str]:
+        live = {c.symbol: upto(bars(closes), m_now)}
+        return {k.rsplit(":", 1)[1]: t for k, t in H.exit_messages([c], live, cfg, 388, m_now)}
+
+    # the target: once, while fresh
+    plan = plan_of(sent("W").signal, 1.0, 388, cfg.research)
+    hit = (simulate(bars(RISING), plan) or pytest.fail("no trade")).exit_m
+    target = told(sent("W"), RISING, hit)
+    assert list(target) == ["target"] and target["target"].startswith(
+        f"SELL W ({_se(hit)}): it reached the target"
+    )
+    assert "delete the stop loss, then sell 5 (limit $101.90)" in target["target"]
+    assert told(sent("W"), RISING, hit - 1) == {}  # not there yet
+    assert told(sent("W"), RISING, hit + 5) == {}  # seen too late: not sent
+    # PRO: half at +1R, the rest at the target
+    pro = sent("P", "PRO")
+    trade = simulate(bars(RISING), plan_of(pro.signal, 1.0, 388, cfg.research)) or pytest.fail(
+        "no trade"
+    )
+    half_m = trade.exits[0].m
+    first = told(pro, RISING, half_m)
+    assert "SELL HALF P" in first["half"] and "sell 2 (limit $100.90)" in first["half"]
+    assert "new stop loss on the other 3 at your buy price (about $100.00)" in first["half"]
+    assert "sell 3 (limit" in told(pro, RISING, trade.exit_m)["target"]
+    # the stop: a check that Avanza's stop loss sold
+    assert "hit the stop, $99.00" in told(sent("L"), FALLING, 8)["stop"]
+    # the time stop: a reminder in its last minutes, not before
+    timed = sent("T", "TIMED", end_m=20)
+    assert told(timed, DRIFT, 14) == {}
+    late = told(timed, DRIFT, 17)["time"]
+    assert late.startswith("TIME TO SELL T: out by 15:50 at the latest") and "last $100.60" in late
+    # no Avanza steps, no messages: a short, or a share too dear for the risk
+    assert told(sent("S", side=-1), FALLING, 8) == {}
+    dear = sent("D")
+    dear.odds = {"size": {"shares": 0}}
+    assert told(dear, RISING, hit) == {}
+
+
+def _se(m: int) -> str:
+    return f"{at_new_york(DAY, ny_time(m)).astimezone(ZoneInfo('Europe/Stockholm')):%H:%M}"
 
 
 # --------------------------------------------------------------------------- the opinion

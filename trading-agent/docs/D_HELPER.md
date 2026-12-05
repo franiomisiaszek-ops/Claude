@@ -49,11 +49,33 @@ On Avanza (your time):
 - Avanza's stop loss works on US stocks only in regular hours (15:30-22:00 your time), and
   you accept its terms once before the first one. It does not trigger while a sell order is
   out on the same shares, so the target and the time stop are sold by hand after deleting it.
+  The helper tells you when (below).
   Not confirmed: that Avanza's stop loss can **buy** (its help pages were out of reach when
   this was written). If the app only offers a sell, buy by hand once the price trades at
   the level.
 - Shorts say "shorting is not possible there", and a share too expensive for the risk gets no
   steps. Calls held back by a rule show no steps in the app.
+
+## Time to sell
+
+For each call it sent with Avanza steps, the helper plays the trade on the live bars every
+minute, with the backtest's own exits (the same code that scores it after the close), and
+sends a Telegram [D] message the moment it is time to act:
+
+| When | Message |
+|---|---|
+| +1R reached (PRO exits) | `SELL HALF NVDA (16:32): it reached +1R, $122.00. If you bought: delete the stop loss, sell 1 (limit $121.80), and put a new stop loss on the other 1 at your buy price (about $120.00).` |
+| Target reached | `SELL NVDA (16:51): it reached the target, $124.00. If you bought: delete the stop loss, then sell 1 (limit $123.80).` |
+| Stop hit | `NVDA hit the stop, $118.00 (16:40). Your Avanza stop loss should have sold it: check that it did, and sell now if not.` |
+| 3 minutes before the time stop | `TIME TO SELL NVDA: out by 21:58 at the latest (the time stop). If you still hold it: delete the stop loss and sell what is left (last $121.30; a limit of $121.10 should fill).` |
+
+- Each message goes once. One seen more than 2 minutes late (`fresh_minutes`, say after a
+  restart) is not sent: the price may have moved on.
+- It watches the IEX bars, so a target touched by a cent on another exchange can be missed,
+  and the messages come up to a minute after the bar (the job runs each minute). The sell
+  limit sits 0.1R under the price (`limit_slack_r`) so it fills if the price slips back.
+- It does not know whether you bought, hence "if you bought". Shorts and calls too dear
+  for your money get no messages. `telegram: false` turns these off with the calls.
 
 ## A trader's rules
 
@@ -106,6 +128,8 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
   signal in the trade windows (09:30-12:00 and 15:00-16:00) becomes a call. The rules may
   hold it back; Claude reviews the fresh ones (the last 2 minutes) that pass. Those go to
   Telegram [D], at most 8 a day; the page shows all of them.
+- **Every minute to the close**: the calls it sent are played on the live bars, with a
+  message when it is time to sell (+1R, the target, the stop, or the time stop).
 - **16:20**: each call is scored on the full market's minute bars with the backtest's own
   exits and costs; a Telegram message gives the day, the record so far, and how the calls
   held back and Claude's take and skip calls did.

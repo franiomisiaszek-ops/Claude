@@ -231,10 +231,20 @@ def test_calls_minute_by_minute(store: Store, sessions: sessionmaker[Session]) -
     assert run_minute(sessions, store, cfg, feed, early, DAY, CLOSE)["calls"] == 0  # no repeats
     late = at_new_york(DAY, time(15, 45))
     run_minute(sessions, store, cfg, feed, late, DAY, CLOSE)
+    after = run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(15, 52)), DAY, CLOSE)
+    assert after["calls"] == 0 and after["summary"].startswith(
+        "after the last call; "
+    )  # still watching
+    closed = run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(16, 5)), DAY, CLOSE)
+    assert closed["summary"] == "after the last call"  # nothing left to watch
     with sessions() as db:
         calls = db.scalars(select(DayCall)).all()
         day = db.scalars(select(HelperDay)).one()
-        notes = db.scalars(select(m.Notification)).all()
+        every = db.scalars(select(m.Notification)).all()
+    notes = [n for n in every if (n.dedup_key or "").startswith("d-call:")]
+    exits = [n for n in every if (n.dedup_key or "").startswith("d-exit:")]
+    sent = {f"{c.symbol}:{c.setup}" for c in calls if c.alerted}
+    assert all(n.dedup_key.split(":", 2)[2].rsplit(":", 1)[0] in sent for n in exits)  # type: ignore[union-attr]
     in_play = [r["symbol"] for r in day.in_play]
     context = today_context(store, cfg, DAY, {r["symbol"]: r["open"] for r in day.in_play})
     whole = signals_now(store, cfg, feed, DAY, late, in_play, context, CLOSE).signals

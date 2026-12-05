@@ -437,7 +437,8 @@ in `config/d.yaml` and update.
 **10. The day-trading helper.** Also nothing to do: from 15:36 your time on trading days it
 sends calls on Telegram [D] (at most 8 a day) and shows all of them in the app under
 More > Day trade helper, each with how sure it is (docs/D_HELPER.md). It never trades.
-Each long call lists the Avanza orders to place, step by step, in your time. Before the
+Each long call lists the Avanza orders to place, step by step, in your time, and a
+message follows when it is time to sell (+1R, the target, the stop or the time stop). Before the
 first one, accept Avanza's stop loss terms once (Avanza asks the first time you place one).
 A trader's rules (day stop, news calendar, wide spread, halt) can hold a call back, and each
 call it sends carries Claude's second opinion. That uses the ANTHROPIC_API_KEY already in

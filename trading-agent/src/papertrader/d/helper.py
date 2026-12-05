@@ -16,6 +16,8 @@ What it does (docs/D_HELPER.md):
   call back; it is still recorded and scored, but not sent.
 * Each fresh call the rules let through gets Claude's second opinion (papertrader.d.review:
   take or skip, what the headlines mean, why), sent with the call.
+* Each minute it plays the calls it sent on the live bars and says when it is time to sell
+  (`exit_messages`): +1R, the target, the stop, and just before the time stop.
 * After the close it scores every call on the full market's bars with the backtest's
   own exit rules (papertrader.d.backtest.plan_of), so the app shows the helper's live
   record next to what the backtest promised, and whether the rules and Claude helped.
@@ -510,13 +512,13 @@ def avanza_steps(call: DayCall, cfg: DeskConfig) -> list[str]:
     after deleting it. The limits sit a little past the price (`limit_slack_r`,
     `stop_slack_r`) so the orders fill on a fast move."""
     sig, av = call.signal, cfg.avanza
-    n = int(((call.odds or {}).get("size") or {}).get("shares") or 0)
+    n = _shares(call)
     if int(sig["side"]) != 1 or n <= 0:
         return []
     d = describe(call, cfg)
     entry, stop, target, risk = d["entry"], d["stop"], d["target"], d["risk"]
     buy = math.ceil(round((entry + av.limit_slack_r * risk) * 100, 6)) / 100
-    sell = max(0.01, math.floor(round((stop - av.stop_slack_r * risk) * 100, 6)) / 100)
+    sell = _cents_down(stop - av.stop_slack_r * risk)
     signal_m, end_m = int(sig["m"]), min(int(sig["end_m"]), S.FLAT)
     out_m = S.FLAT if d["how"] == "stop order" else end_m
     if d["how"] == "stop order":
@@ -552,6 +554,69 @@ def avanza_steps(call: DayCall, cfg: DeskConfig) -> list[str]:
         "and sell what is left."
     )
     return steps
+
+
+def _shares(call: DayCall) -> int:
+    return int(((call.odds or {}).get("size") or {}).get("shares") or 0)
+
+
+def _cents_down(price: float) -> float:
+    return max(0.01, math.floor(round(price * 100, 6)) / 100)
+
+
+TIME_LEAD = 3  # minutes before the time stop: the reminder to sell
+
+
+def exit_messages(taken: Sequence[DayCall], bars: dict[str, Bars], cfg: DeskConfig, flat: int,
+                  m_now: int) -> list[tuple[str, str]]:  # fmt: skip
+    """(dedup key, text): "time to sell" for the calls you were sent, played on the live bars
+    so far with the backtest's own exits (plan_of, simulate), as the scoring does: +1R (sell
+    half, PRO exits), the target, the stop (check that Avanza's stop loss sold), and a
+    reminder TIME_LEAD minutes before the time stop. Only for calls with Avanza steps (a long
+    that fits your money), and only fresh (`helper.fresh_minutes`): an exit seen late, when
+    the price may have moved on, is not sent."""
+    out: list[tuple[str, str]] = []
+    av, fresh = cfg.avanza, m_now - cfg.helper.fresh_minutes + 1
+    for call in taken:
+        if call.symbol not in bars or not avanza_steps(call, cfg):
+            continue
+        plan = plan_of(call.signal, call.atr, flat, cfg.research)
+        live = bars[call.symbol]
+        trade = simulate(live, plan)
+        if trade is None or not trade.exits:
+            continue
+        n, sym, zone = _shares(call), call.symbol, av.timezone
+        half = n // 2 if plan.profile == "PRO" else 0
+        key = f"d-exit:{call.day}:{sym}:{call.setup}"
+        slack = av.limit_slack_r * trade.risk
+        first, last = trade.exits[0], trade.exits[-1]
+        took_half = first.kind == "limit" and first.weight < 1
+        if took_half and half and first.m >= fresh:
+            out.append((f"{key}:half", (
+                f"SELL HALF {sym} ({_clock(call.day, first.m, zone)}): it reached +1R, "
+                f"${first.price:,.2f}. If you bought: delete the stop loss, sell {half} (limit "
+                f"${_cents_down(first.price - slack):,.2f}), and put a new stop loss on the other "
+                f"{n - half} at your buy price (about ${trade.entry.price:,.2f}).")))  # fmt: skip
+        rest = n - half if took_half and half else n
+        if trade.reason == "target" and last.m >= fresh:
+            out.append((f"{key}:target", (
+                f"SELL {sym} ({_clock(call.day, last.m, zone)}): it reached the target, "
+                f"${last.price:,.2f}. If you bought: delete the stop loss, then sell {rest} (limit "
+                f"${_cents_down(last.price - slack):,.2f}).")))  # fmt: skip
+        elif trade.reason in ("stop", "breakeven") and last.m >= fresh:
+            which = "break-even stop" if trade.reason == "breakeven" else "stop"
+            out.append((f"{key}:stop", (
+                f"{sym} hit the {which}, ${last.price:,.2f} ({_clock(call.day, last.m, zone)}). "
+                "Your Avanza stop loss should have sold it: check that it did, and sell now if "
+                "not.")))  # fmt: skip
+        elif trade.reason == "time" and plan.exit_m - TIME_LEAD <= m_now <= plan.exit_m + 1:
+            price = live.close[-1]
+            out.append((f"{key}:time", (
+                f"TIME TO SELL {sym}: out by {_clock(call.day, plan.exit_m, zone)} at the latest "
+                f"(the time stop). If you still hold it: delete the stop loss and sell what is left "
+                f"(last ${price:,.2f}; a limit of ${_cents_down(price - slack):,.2f} should "
+                "fill).")))  # fmt: skip
+    return out
 
 
 def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:
@@ -628,7 +693,9 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         seen = {(s, t) for s, t in db.execute(query).all()}
         taken = list(db.scalars(select(DayCall).where(DayCall.day == day, DayCall.alerted)).all())
         db.expunge_all()
-    if m_now > minute_of(h.last_call):
+    flat = _flat(day, closes)
+    late = m_now > minute_of(h.last_call)
+    if late and (not (h.telegram and taken) or m_now > flat + 1):
         return {"summary": "after the last call", "calls": 0}
     context = _CONTEXT.get(day)
     if context is None:
@@ -637,9 +704,14 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         _CONTEXT.clear()
         _CONTEXT[day] = context
     live = signals_now(store, cfg, feed, day, now, in_play, context, closes)
+    exits = exit_messages(taken, live.bars(), cfg, flat, m_now) if h.telegram else []
+    if late:
+        with sessions() as db:
+            told = sum(queue(db, "d_helper", text, dedup_key=key) for key, text in exits)
+            db.commit()
+        return {"summary": f"after the last call; {told} time-to-sell messages", "calls": 0}
     windows = trade_minutes(cfg)
     ctx = {row["symbol"]: row for row in context.to_dicts()}
-    flat = _flat(day, closes)
     new = [
         s for s in live.signals.to_dicts()
         if (s["symbol"], s["setup"]) not in seen and window_of(int(s["m"]), windows) == "trade"
@@ -663,6 +735,7 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
     sent_ids: list[int] = []
     briefs: list[tuple[int, str]] = []
     with sessions() as db:
+        told = sum(queue(db, "d_helper", text, dedup_key=key) for key, text in exits)
         for i, (call, plan, fresh) in enumerate(entries):
             hold = holds.get(i)
             if hold is None and fresh and len(taken) + len(sent_ids) < h.max_alerts:
@@ -699,7 +772,8 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
     reviewed = sum(o.verdict != "none" for o in opinions.values())
     return {
         "summary": f"{made} new calls ({len(sent_ids)} sent, {len(holds)} held back, {reviewed} reviewed), "
-                   f"{len(in_play)} stocks in play" + (f"; day stop: {stop.why}" if stop else ""),
+                   f"{told} time-to-sell messages, {len(in_play)} stocks in play"
+                   + (f"; day stop: {stop.why}" if stop else ""),
         "calls": made,
     }  # fmt: skip
 
@@ -844,5 +918,5 @@ def _record(calls: Sequence[DayCall]) -> dict[str, Any]:
 
 __all__ = [
     "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text", "choose", "describe",
-    "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for", "wilson",
+    "exit_messages", "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for", "wilson",
 ]  # fmt: skip
