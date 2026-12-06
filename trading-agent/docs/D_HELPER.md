@@ -140,7 +140,7 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
 
 ## Where to see it
 
-- The app: **More > Day trade helper** (`/day`): today's calls, the live record per setup,
+- The app: **System D > Day helper** (`/day`, the System D tab): today's calls, the live record per setup,
   the stocks in play, and every setup's odds.
 - `docker compose exec app-d papertrader d odds`: the odds table in the terminal.
 

@@ -144,7 +144,7 @@ def test_nothing_is_visible_without_logging_in(
 ) -> None:
     client = make_client(database_url, tmp_path)
     for path in ("/", "/compare", "/trades", "/planned", "/c", "/decisions", "/news", "/postmortems",
-                 "/agents", "/model", "/costs", "/jobs", "/settings", "/more", "/day", "/confirm?a=pause&s=A"):  # fmt: skip
+                 "/agents", "/model", "/costs", "/jobs", "/settings", "/more", "/day", "/d", "/confirm?a=pause&s=A"):  # fmt: skip
         response = client.get(path, follow_redirects=False)
         assert response.status_code == 303 and response.headers["location"].startswith("/login"), (
             path
@@ -301,7 +301,7 @@ def test_every_page_shows_the_three_systems(
     pages = {}
     for path in ("/", "/compare", "/trades", "/planned", "/c", "/decisions", "/decisions?s=B", "/news",
                  "/postmortems", "/agents", "/agents?s=B&w=30", "/model", "/costs", "/jobs?s=C&monitor=1",
-                 "/settings", "/more", "/day"):  # fmt: skip
+                 "/settings", "/more", "/day", "/d"):  # fmt: skip
         response = client.get(path)
         assert response.status_code == 200, path
         assert "could not be built" not in response.text, (path, response.text[:2000])
@@ -678,5 +678,67 @@ def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: 
         assert (
             "held: wide spread" in page and "$0.00 of its $20 cap" in page
         )  # no API rows in this test
+    finally:
+        d_engine.dispose()
+
+
+def seed_d(database_url: str) -> Engine:
+    """System D with a machine plan, orders, a data plant, jobs and live account numbers."""
+    from papertrader.d.models import DataPart, MachinePlan
+
+    d_engine = make_system_engine(database_url, "D")
+    provision(d_engine, "D")
+    friday = MONDAY - timedelta(days=3)
+    with make_session_factory(d_engine)() as db:
+        db.add(MachinePlan(trade_day=friday, made_at=NOW - timedelta(days=4), targets={"SGOV": 0.98},
+                           details={"level": 1.0}, status="done", orders=[]))  # fmt: skip
+        db.add(MachinePlan(
+            trade_day=MONDAY, made_at=NOW - timedelta(hours=12), status="done",
+            targets={"SGOV": 0.6, "BTC/USD": 0.2, "SVXY": 0.18},
+            details={"sleeves": {"crypto_trend": 0.45, "vol_gated": 0.55}, "level": 0.8,
+                     "alarms": {"crypto_trend": 1, "vol_gated": 0}, "data": {"daily": str(friday)},
+                     "vol": {"state": -1, "vix": 14.2, "vix3m": 16.8, "vix_day": str(friday), "realized": 9.5},
+                     "crypto": {"BTC": {"held": 1.0, "close_day": str(friday)}, "ETH": {"held": 0.0, "close_day": str(friday)}}},
+            orders=[{"symbol": "SVXY", "side": "buy", "qty": 31, "id": "o-1", "status": "accepted"},
+                    {"symbol": "SGOV", "side": "sell", "qty": 120, "id": "o-2", "status": "filled"}],
+        ))  # fmt: skip
+        night = NOW - timedelta(hours=13)
+        db.add_all([
+            DataPart(dataset="daily", part="2026", status="done", rows=5000, last_day=friday, fetched_at=night),
+            DataPart(dataset="minute", part=str(friday), status="failed", note="recent SIP data", fetched_at=night),
+            m.JobRun(job_name="d_data", scheduled_for=night, status=m.RunStatus.FAILED,
+                     error="subscription does not permit querying recent SIP data"),
+            m.JobRun(job_name="d_plan", scheduled_for=NOW - timedelta(hours=12), status=m.RunStatus.SUCCEEDED),
+        ])  # fmt: skip
+        set_state(db, live.LIVE_KEY, _snapshot(NOW - timedelta(minutes=1), 100_250, 100_000,
+                                               {"SGOV": (600, 100.4, 100.5), "BTC/USD": (0.2, 95_000, 97_000)}))  # fmt: skip
+        db.commit()
+    return d_engine
+
+
+def test_system_d_has_a_section_of_its_own(engine: Engine, database_url: str, tmp_path: Path) -> None:  # fmt: skip
+    client = make_client(database_url, tmp_path)
+    log_in(client)
+    first = client.get("/d").text
+    assert "not set up" in first and 'href="/d"' in first  # its own tab, before D exists
+    assert 'href="/day"' not in client.get("/more").text  # the helper moved under D
+    d_engine = seed_d(database_url)
+    try:
+        client = make_client(database_url, tmp_path)  # a fresh app opens D
+        log_in(client)
+        page = client.get("/d").text
+        assert "could not be built" not in page, page[:3000]
+        assert '<a href="/d" class="t-d on" aria-current="page">' in page  # the D tab is lit
+        assert "$100,250" in page and "+0.25%" in page  # the live account
+        assert "T-bills" in page and "60.0%" in page and "Bitcoin" in page
+        assert "short volatility" in page
+        assert "Risk level" in page and "80%" in page and "crypto_trend" in page  # level, alarm
+        assert "VIX / VIX3M" in page and "14.2 / 16.8" in page
+        assert "SVXY" in page and 'class="act buy"' in page and 'class="act sell"' in page
+        assert "subscription does not permit" in page and "1 job(s) failed" in page  # D's jobs
+        assert "Plan log" in page and "Research record" in page and "failed its sealed 2025" in page
+        helper = client.get("/day").text
+        assert "Day trade helper" in helper and 'class="t-d on"' in helper and 'href="/d"' in helper
+        assert database_url not in page
     finally:
         d_engine.dispose()

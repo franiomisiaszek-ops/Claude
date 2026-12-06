@@ -703,9 +703,10 @@ CDNs, so the content security policy can forbid everything not from the app itse
 | Server | `web/app.py` | Routes, the page wrapper (login check, read-only views, errors shown without stack traces), security headers, allowed host names, the confirm-then-act flow, the manifest and service worker |
 | Login | `web/auth.py` | scrypt password hash in `<data>/web_auth.json` (mode 600), signed session cookies (HMAC-SHA256, 30 days), CSRF tokens tied to the session, the growing lockout |
 | Pages | `web/data.py` | Per-page queries over each system's read-only connection (A, B, C), reusing `dashboard/data.py` and `experiment/measure.py` |
-| Live numbers | `web/live.py` + the hub's `web_live` job | The hub, which holds the paper keys, stores each account's equity and positions every 2 minutes in market hours (`web.live` in each system's state table); the web app only reads them |
+| System D | `web/desk.py`, `web/day.py`, templates `d.html`, `day.html`, `d_nav.html` | D's own tab, apart from the A/B/C experiment: `/d` (paper account, the machine's plan, holdings, risk level, sleeves, orders, the helper's live record, D's jobs and data plant, the plan log, the research record) and `/day` (the helper's calls); D's read-only view opened on first use |
+| Live numbers | `web/live.py` + the hub's `web_live` job | The hub, which holds the paper keys, stores each account's equity and positions (A, B, C and D) every 2 minutes in market hours (`web.live` in each system's state table); the web app only reads them |
 | Buttons | `web/actions.py` | Pause, resume, skip B's intraday plan: one writable connection per action, a Telegram message, a line in `<data>/web_audit.jsonl` |
-| Look | `web/templates/`, `web/static/` | Phone-first, light and dark from the device, the validated categorical palette (A blue, B orange, C aqua, SPY yellow), a table under every chart |
+| Look | `web/templates/`, `web/static/` | Phone-first dark "heads-up display": green up, red down, amber caution, cyan for what you can tap, magenta for System D; systems A sky blue, B orange, C violet, SPY grey (never green or red); system fonts only (SF Mono for numbers); a table under every chart |
 
 Security choices: the container gets only `DATABASE_URL` (no `.env`); it listens on
 `127.0.0.1:8501` and Tailscale Serve brings it to the phone with HTTPS; every page needs

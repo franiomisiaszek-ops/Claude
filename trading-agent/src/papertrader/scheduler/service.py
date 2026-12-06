@@ -175,8 +175,8 @@ def run_hub(runtime: Runtime) -> None:
         log.warning("telegram not configured: the hub only stores live numbers for the web app. Add "
                     "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env, then: docker compose restart hub")  # fmt: skip
     views = open_views(settings)
-    # Systems the hub only sends messages for (alerts), without commands or the web app:
-    # D until its owner layer (phase D6).
+    # Systems the hub sends messages for (alerts and plans) without answering commands: D,
+    # whose account numbers are still stored for its own page in the web app.
     hidden = tuple(name for name in SYSTEMS if name not in SHOWN)
     backstage = open_views(settings, systems=hidden)
     log.info("hub started", extra={"systems": sorted(views), "alerts_only": sorted(backstage),
@@ -185,11 +185,15 @@ def run_hub(runtime: Runtime) -> None:
     brokers = {
         name: make_broker_factory(settings, view.config, name) for name, view in views.items()
     }
+    # D's account numbers too, for its own page in the web app (D sends no commands).
+    accounts = {**views, **backstage}
+    account_brokers = {**brokers, **{name: make_broker_factory(settings, view.config, name)
+                                     for name, view in backstage.items()}}  # fmt: skip
 
     def snapshot() -> None:
         now = utcnow()
         try:
-            live.write_all(dict(views), dict(brokers), now)
+            live.write_all(accounts, account_brokers, now)
         except Exception:  # the web app's numbers must never take the hub down
             log.exception("live snapshot failed")
         try:

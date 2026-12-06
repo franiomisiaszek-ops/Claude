@@ -11,11 +11,16 @@ fine on the PC too. It replaces the old Streamlit dashboard.
 | **Compare** | The experiment: return after costs, return vs SPY, drawdown (charts), and the numbers: Sharpe, hit rate, IC, Brier, trades, dollars traded, estimated trading costs, Claude and data costs, net profit at $1,000, the pre-registered tests |
 | **Trades** | Open positions with live P&L, entry, target, stop and time left; closed trades with how they ended and which agents were right; C's orders |
 | **Planned** | What is about to be bought or sold, why, and when: A's and B's ideas before 09:35, sells waiting, B's intraday plans (with **Skip**), C's weekly plan |
+| **System D** | System D on its own, apart from the A/B/C experiment. **Machine** (`/d`): D's paper account (value, today, holdings), the machine's plan (target holdings, risk level, sleeves, volatility and crypto signals, orders), the day helper's live record, D's jobs and data plant (failures flagged), the plan log and the research record. **Day helper** (`/day`): the helper's calls with their odds |
 | **More** | C portfolio (weekly plan, the Avanza list, its backtest) · Decisions and reports (every agent report with its sources) · News on held stocks · Post-mortems · Agents · Pattern model · Costs · Jobs and messages · Settings and buttons |
 
 Live prices come from the hub, which stores each paper account's numbers every 2 minutes
 while the market is open. The page says how old they are. Today, Trades and Planned
 reload themselves while they are on screen; the ↻ button reloads any page.
+
+Colours mean the same everywhere: **green up, red down**, amber for caution, cyan for what
+you can tap, magenta for System D. Systems in charts are sky blue (A), orange (B), violet (C)
+and grey (SPY), always with their names.
 
 **Read-only by default.** Only three buttons change something: **Pause** or **Resume** a
 system, and **Skip** one of B's planned intraday trades. Each one opens a "Please confirm"

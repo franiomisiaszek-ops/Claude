@@ -1,0 +1,12 @@
+<header class="dhero">
+  <div class="dhero-id">
+    <span class="mono s4" aria-hidden="true">D</span>
+    <div><div class="kicker">System D · own paper account · not in the A/B/C race</div>
+      <h1>The Desk</h1></div>
+  </div>
+  <nav class="seg dnav" aria-label="System D">
+    {% for href, label in (('/d', 'Machine'), ('/day', 'Day helper')) %}
+    <a href="{{ href }}" class="{{ 'on' if request.url.path == href else '' }}"{% if request.url.path == href %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>

@@ -2,8 +2,10 @@
 
 {% macro r(v) %}{% if v is none %}–{% else %}<span class="{{ v|cls }}">{{ '%+.2f'|format(v) }}R</span>{% endif %}{% endmacro %}
 
+{% block title %}Day helper · System D{% endblock %}
 {% block content %}
-<h1>Day trade helper</h1>
+{% include "d_nav.html" %}
+<h2 class="page-title">Day trade helper</h2>
 
 {% if not desk %}
 <p class="muted">System D is not set up on this computer yet, so the helper has nothing to show.</p>

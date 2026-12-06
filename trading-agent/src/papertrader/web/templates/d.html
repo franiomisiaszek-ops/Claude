@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}System D · papertrader{% endblock %}
+
+{% macro ring(value, label, sub='') %}
+{# A gauge from 0 to 1: the arc's length is the value (2 pi r = 163.4 for r = 26). #}
+{% set v = [[value or 0, 0]|max, 1]|min %}
+<figure class="gauge">
+  <svg viewBox="0 0 64 64" role="img" aria-label="{{ label }} {{ v|pct(0, false) }}">
+    <circle class="track" cx="32" cy="32" r="26"/>
+    <circle class="arc" cx="32" cy="32" r="26" stroke-dasharray="{{ '%.1f'|format(v * 163.4) }} 163.4" transform="rotate(-90 32 32)"/>
+    <text x="32" y="36" text-anchor="middle">{{ v|pct(0, false) }}</text>
+  </svg>
+  <figcaption>{{ label }}{% if sub %}<small>{{ sub }}</small>{% endif %}</figcaption>
+</figure>
+{% endmacro %}
+
+{% block content %}
+{% include "d_nav.html" %}
+
+{% if not desk %}
+<section class="card"><p class="muted">System D is not set up on this computer yet, so there is nothing to show. docs/WINDOWS.md has the steps.</p></section>
+{% else %}
+{% set p = desk.plan %}{% set a = desk.account %}{% set mc = desk.machine %}
+
+{% if desk.jobs_failed or desk.data_failed %}
+<div class="banner bad">{{ desk.jobs_failed }} job(s) failed on their last run{% if desk.data_failed %}, {{ desk.data_failed }} data part(s) failed{% endif %}: see <a href="#check">Systems check</a>.</div>
+{% endif %}
+
+<section class="card hud" aria-label="Paper account">
+  <div class="row"><h2 class="grow">Paper account</h2>
+    {% if a %}<span class="badge {{ 'ok' if a.fresh else 'warn' }}">{{ 'live' if a.fresh else 'not live' }} · {{ a.at.strftime('%a %H:%M') }}</span>{% endif %}</div>
+  {% if a %}
+  <div class="big">{{ a.equity|money(0) }}</div>
+  <div class="stats">
+    <div class="stat"><div class="label">Today</div><div class="value {{ a.day|cls }}">{{ a.day|pct(2) }}</div></div>
+    <div class="stat"><div class="label">Cash</div><div class="value">{{ a.cash|money(0) }}</div></div>
+  </div>
+  {% if a.positions %}
+  <div class="scroll"><table class="metrics">
+    <tr><th>Holding</th><th class="n">Value</th><th class="n">Share</th><th class="n">P&amp;L</th></tr>
+    {% for r in a.positions %}<tr><td><span class="ticker">{{ r.symbol }}</span> <small class="muted">{{ r.label }}</small></td>
+      <td class="n">{{ r.value|money(0) }}</td><td class="n">{{ r.share|pct(0, false) }}</td>
+      <td class="n {{ r.pnl|cls }}">{{ r.pnl|signed_money }}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}<p class="muted small">No positions.</p>{% endif %}
+  {% else %}
+  <p class="muted">No live numbers yet. The hub stores them every 2 minutes while the market is open.</p>
+  {% endif %}
+</section>
+
+<section class="card hud" aria-label="The machine">
+  <div class="row"><h2 class="grow">The machine</h2>
+    {% if p %}<span class="badge {{ 'ok' if p.status == 'done' else 'warn' if p.status == 'planned' else '' }}">{{ p.status }}</span>{% endif %}</div>
+  {% if not p %}
+  <p class="muted">No plan yet. It plans at {{ mc.plan_time.strftime('%H:%M') }} New York on trading days and trades at {{ mc.trade_time.strftime('%H:%M') }}.</p>
+  {% else %}
+  <p class="small muted">Plan for <b>{{ p.trade_day.strftime('%a %d %b') }}</b>, made {{ p.made_at.strftime('%a %H:%M') }} New York{% if p.data_day %} from prices to {{ p.data_day }}{% endif %}. Orders at {{ mc.trade_time.strftime('%H:%M') }} New York.</p>
+  {% set ns = namespace(x=0.0) %}
+  <svg class="alloc" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="Target holdings">
+    <rect class="free" x="0" y="0" width="100" height="8"/>
+    {% for t in p.targets %}<rect class="h{{ loop.index0 % 6 }}" x="{{ '%.2f'|format(ns.x) }}" y="0" width="{{ '%.2f'|format(t.share * 100) }}" height="8"/>{% set ns.x = ns.x + t.share * 100 %}{% endfor %}
+  </svg>
+  <ul class="legend-list">
+    {% for t in p.targets %}<li><i class="sw h{{ loop.index0 % 6 }}" aria-hidden="true"></i><span class="grow">{{ t.label }} <small class="muted">{{ t.symbol }}</small></span><b class="num">{{ t.share|pct(1, false) }}</b></li>{% endfor %}
+  </ul>
+  <div class="gauges">
+    {{ ring(p.level, 'Risk level', 'cut after losses') }}
+    {{ ring(p.invested, 'At risk', 'not in T-bills') }}
+  </div>
+  {% if p.alarms %}<div class="banner warn">Sleeves under review: <b>{{ p.alarms|join(', ') }}</b>. Each has fallen well behind what its backtest expected.</div>{% endif %}
+  {% if p.sleeves %}
+  <h3>Sleeves</h3>
+  <ul class="meters">
+    {% for s in p.sleeves %}<li><span>{{ s.name }}</span>
+      <svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect class="fill" width="{{ '%.1f'|format([s.weight * 100, 100]|min) }}" height="4"/></svg>
+      <b class="num">{{ s.weight|pct(0, false) }}</b></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if p.vol or p.crypto %}
+  <div class="readout">
+    {% if p.vol %}
+    <div><span class="label">Volatility</span><b>{{ p.vol.what }}</b></div>
+    <div><span class="label">VIX / VIX3M</span><b class="num">{{ p.vol.vix }} / {{ p.vol.vix3m }}</b></div>
+    <div><span class="label">Realized</span><b class="num">{{ p.vol.realized }}%</b></div>
+    {% endif %}
+    {% for c in p.crypto %}<div><span class="label">{{ c.coin }} trend</span><b>{{ 'held ' ~ c.held|pct(0, false) if c.held > 0 else 'out' }}</b></div>{% endfor %}
+  </div>
+  {% endif %}
+  <h3>Orders</h3>
+  {% if p.orders %}
+  <ul class="plain">{% for o in p.orders %}<li class="row"><span class="act {{ 'buy' if o.side == 'buy' else 'sell' }}">{{ o.side|upper }}</span><span class="ticker">{{ o.symbol }}</span><span class="grow num">{{ o.qty|num(6) }}</span><small class="muted">{{ o.status }}</small></li>{% endfor %}</ul>
+  {% elif p.status == 'done' %}<p class="muted small">Nothing drifted enough to trade.</p>
+  {% else %}<p class="muted small">Waiting for {{ mc.trade_time.strftime('%H:%M') }} New York on {{ p.trade_day.strftime('%a %d %b') }}.</p>{% endif %}
+  {% if p.note %}<div class="banner bad">{{ p.note }}</div>{% endif %}
+  {% endif %}
+  <p class="small muted">Paper only: the machine failed its sealed 2025–2026 test{% if not mc.avanza_copy %}, so nothing here is meant for Avanza{% endif %}.</p>
+</section>
+
+<section class="card hud" aria-label="Day helper">
+  {% set h = desk.helper %}{% set r = h.record %}
+  <div class="row"><h2 class="grow">Day helper</h2><a class="btn small" href="/day">Open ›</a></div>
+  {% if not h.on %}<p class="muted small">Switched off (desk.helper.enabled).</p>{% endif %}
+  <div class="stats three">
+    <div class="stat"><div class="label">Calls today</div><div class="value">{{ h.today }}</div></div>
+    <div class="stat"><div class="label">Sent</div><div class="value">{{ h.sent }}</div></div>
+    <div class="stat"><div class="label">Held back</div><div class="value">{{ h.held }}</div></div>
+  </div>
+  {% if r.n %}
+  <div class="stats">
+    <div class="stat"><div class="label">Live record</div><div class="value">{{ r.n }} calls, won {{ r.win|pct(0, false) }}</div></div>
+    <div class="stat"><div class="label">Average after costs</div><div class="value {{ r.avg_r|cls }}">{{ '%+.2f'|format(r.avg_r) }}R</div></div>
+    <div class="stat"><div class="label">In total</div><div class="value {{ r.total_r|cls }}">{{ '%+.1f'|format(r.total_r) }}R</div></div>
+    <div class="stat"><div class="label">Backtest expected</div><div class="value">{{ '%+.2f'|format(r.expected_r) ~ 'R' if r.expected_r is not none else '–' }}</div></div>
+  </div>
+  {% else %}<p class="muted small">No scored calls yet{% if h.last_day %} (last call {{ h.last_day.strftime('%a %d %b') }}){% endif %}.</p>{% endif %}
+</section>
+
+<section class="card hud" id="check" aria-label="Systems check">
+  <h2>Systems check</h2>
+  <ul class="checks">
+    {% for j in desk.jobs %}
+    <li><i class="led {{ 'ok' if j.status == 'succeeded' else 'bad' if j.status in ('failed', 'missed') else 'idle' }}" aria-hidden="true"></i>
+      <span class="grow">{{ j.label }}<small class="muted">{{ j.status or 'not run yet' }}</small></span>
+      <span class="num small muted">{{ j.when.strftime('%a %H:%M') if j.when else '' }}</span></li>
+    {% if j.status == 'failed' and j.error %}<li class="err small">{{ j.error }}</li>{% endif %}
+    {% endfor %}
+  </ul>
+  <h3>Data plant{% if desk.data_at %} <small class="muted">· last fetch {{ desk.data_at.strftime('%a %H:%M') }}</small>{% endif %}</h3>
+  {% if desk.data %}
+  <div class="scroll"><table class="metrics">
+    <tr><th>Dataset</th><th class="n">Parts</th><th class="n">Up to</th><th class="n">Failed</th></tr>
+    {% for row in desk.data %}<tr><td>{{ row.dataset }}</td><td class="n">{{ '{:,}'.format(row.parts) }}</td>
+      <td class="n">{{ row.last_day.strftime('%d %b %Y') if row.last_day else '–' }}</td>
+      <td class="n {{ 'down' if row.failed else '' }}">{{ row.failed }}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}<p class="muted small">Nothing downloaded yet.</p>{% endif %}
+</section>
+
+{% if desk.log|length > 1 %}
+<section class="card hud" aria-label="Plan log">
+  <h2>Plan log</h2>
+  <div class="scroll"><table class="metrics">
+    <tr><th>Day</th><th>Status</th><th>Holdings</th><th class="n">Orders</th></tr>
+    {% for q in desk.log %}<tr><td class="num">{{ q.trade_day.strftime('%a %d %b') }}</td><td>{{ q.status }}</td>
+      <td>{% for t in q.targets[:3] %}{{ t.symbol }} {{ t.share|pct(0, false) }}{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td class="n">{{ q.orders|length }}</td></tr>{% endfor %}
+  </table></div>
+</section>
+{% endif %}
+
+<section class="card hud" aria-label="Research record">
+  <h2>Research record</h2>
+  <ol class="timeline">
+    <li><b>Day trades</b> · 15 day-trading setups and a swing test, 2016–2024: no edge after costs. The helper still shows them, as paper practice.</li>
+    <li><b>Lab v1</b> · six calendar, dip and filing trades, plus three re-checks: nothing passed.</li>
+    <li><b>Lab v2</b> · the machine passed on 2016–2024 (12.7% a year, Sharpe 1.25), then made 1.6% a year in its sealed 2025–2026 test, less than T-bills: paper only.</li>
+    <li><b>Lab v3</b> · insider buying and takeover bids: nothing passed.</li>
+  </ol>
+  <p class="small muted">Every rule is fixed before its test (docs/D_LAB.md). The 2025–2026 years are spent: nothing can be tested on them again.</p>
+</section>
+{% endif %}
+{% endblock %}

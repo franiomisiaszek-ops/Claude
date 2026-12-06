@@ -73,13 +73,13 @@ HEADERS = [
     (b"strict-transport-security", b"max-age=31536000"),
 ]
 AVANZA_TABS = (("avanza", "/avanza", "Avanza"), ("today", "/today", "Today"), ("trades", "/trades", "Trades"),
-               ("planned", "/planned", "Planned"), ("more", "/more", "More"))  # fmt: skip
+               ("planned", "/planned", "Planned"), ("d", "/d", "System D"), ("more", "/more", "More"))  # fmt: skip
 MODE = "pt_mode"  # "avanza": the app opens on Match on Avanza (a display choice, this device only)
 CAPITAL = "pt_sek"  # your Avanza money in SEK, remembered on this device
+# System D has a tab of its own (/d and /day): it is not part of the A/B/C experiment.
 TABS = (("today", "/", "Today"), ("compare", "/compare", "Compare"), ("trades", "/trades", "Trades"),
-        ("planned", "/planned", "Planned"), ("more", "/more", "More"))  # fmt: skip
-MORE = (("/day", "Day trade helper", "live calls from D's day-trading setups, with the backtest's odds"),
-        ("/avanza", "Match on Avanza", "only the trades you copy on Avanza, in SEK"),
+        ("planned", "/planned", "Planned"), ("d", "/d", "System D"), ("more", "/more", "More"))  # fmt: skip
+MORE = (("/avanza", "Match on Avanza", "only the trades you copy on Avanza, in SEK"),
         ("/compare", "Compare A, B and C", "the experiment's charts and numbers"),
         ("/c", "C portfolio", "C's weekly plan, its backtest, its daily chart trades"),
         ("/decisions", "Decisions and reports", "the judge's ideas and every agent report with sources"),
@@ -182,7 +182,7 @@ def _templates() -> Jinja2Templates:
                       lstrip_blocks=True)  # fmt: skip
     env.filters.update(money=money, pct=pct, num=num, signed_money=signed_money, cls=sign_class)
     env.globals.update(TITLES=d.TITLES, TABS=TABS, MORE=MORE, version=__version__, paper=ALPACA_PAPER_BASE_URL,
-                       SLOTS={"A": 0, "B": 1, "C": 2, "SPY": 3}, asset_v=ASSET_V)  # fmt: skip
+                       SLOTS={"A": 0, "B": 1, "C": 2, "SPY": 3, "D": 4}, asset_v=ASSET_V)  # fmt: skip
     return Jinja2Templates(env=env)
 
 
@@ -239,7 +239,7 @@ def num(value: float | None, digits: int = 2) -> str:
 
 
 def sign_class(value: float | None) -> str:
-    """Blue or red, judged on what is shown (so +0.0% is never coloured)."""
+    """Green or red, judged on what is shown (so +0.0% is never coloured)."""
     if value is None or value != value or abs(value) < 5e-5:
         return ""
     return "up" if value > 0 else "down"
@@ -437,6 +437,15 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
     def build_more(request: Request, views: dict[str, Any]) -> dict[str, Any]:
         return {}
 
+    def build_d(request: Request, views: dict[str, Any]) -> dict[str, Any]:
+        from papertrader.web.desk import desk_overview
+
+        desk = state.get_desk()
+        return {
+            "desk": desk_overview(desk, state.now()) if desk is not None else None,
+            "autorefresh": 120 if market_hours(state.now()) else 0,
+        }
+
     def build_day(request: Request, views: dict[str, Any]) -> dict[str, Any]:
         from papertrader.web.day import day_desk
 
@@ -618,9 +627,9 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
 
     async def manifest(request: Request) -> Response:
         return JSONResponse({
-            "name": "papertrader", "short_name": "papertrader", "description": "Paper-trading experiment: A vs B vs C",
+            "name": "papertrader", "short_name": "papertrader", "description": "Paper-trading experiment: A vs B vs C, and System D",
             "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait",
-            "background_color": "#000000", "theme_color": "#000000",
+            "background_color": "#03060a", "theme_color": "#03060a",
             "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
                       {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
                       {"src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png",
@@ -653,7 +662,8 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
         Route("/jobs", page("more", "jobs.html", build_jobs)),
         Route("/settings", page("more", "settings.html", build_settings)),
         Route("/more", page("more", "more.html", build_more)),
-        Route("/day", page("more", "day.html", build_day)),
+        Route("/d", page("d", "d.html", build_d)),
+        Route("/day", page("d", "day.html", build_day)),
         Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]),
         Route("/confirm", confirm),

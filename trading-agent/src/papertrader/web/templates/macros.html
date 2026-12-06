@@ -42,7 +42,7 @@
 {% endmacro %}
 
 {# The race: each system's return since the start against SPY, as bars from a zero line
-   (blue above zero, red below). rows: list of (name, fraction or none). Pure SVG, coloured by CSS classes. #}
+   (green above zero, red below). rows: list of (name, fraction or none). Pure SVG, coloured by CSS classes. #}
 {% macro race(rows, title='Since the start') %}
 {% set known = rows|selectattr(1, 'ne', none)|map(attribute=1)|list %}
 {% set top = [known|map('abs')|max if known else 0.01, 0.01]|max %}
@@ -70,7 +70,7 @@
 {% endmacro %}
 
 
-{# From the stop to the target, with where the price is now (blue above the entry, red below). #}
+{# From the stop to the target, with where the price is now (green above the entry, red below). #}
 {% macro rangebar(stop, entry, price, target) %}{% if stop and target and price and target != stop %}
 {% set k = 100 / (target - stop) %}{% set e = [[(entry - stop) * k, 0]|max, 100]|min %}{% set p = [[(price - stop) * k, 0]|max, 100]|min %}
 <svg class="range sub" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
