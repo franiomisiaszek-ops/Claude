@@ -159,11 +159,91 @@ backtest's own functions, so live and backtest cannot drift apart:
   backtest acted at each 00:00 UTC close, weekends included); Alpaca's paper account does
   not pay SGOV's distributions. Switch it off with `desk.machine.enabled: false`.
 
-## Next (lab v3, needs new free downloads)
+## Lab v3: insider buying and takeover bids (fixed 6 Dec 2026, before any test)
 
-- `insider_clusters`: SEC Form 4 open-market purchases ("P") by 2+ different officers or
-  directors within 10 trading days, $100k+ together, not routine (same month in each of
-  the 3 years before); buy at the next open, hold 21/42/63 days (SEC's quarterly Form 3/4/5
-  data sets).
-- `eod_reversal`: at 15:30, the liquid stocks that fell most since yesterday's close
-  (bottom fifth); buy, sell at the close (needs 15:30 prices for about 500 stocks).
+A third research round (6 Dec 2026: costs, event studies, Sweden, AI-read news) asked
+what could still work for a small account. Its findings, in short:
+
+- The one certain gain is cost. A US stock round trip on Avanza costs about 1.05%; a
+  Stockholm main-list stock on Avanza Start (savings under 50,000 SEK) about 0.1%; a
+  cheap ISK broker about 0.2-0.5% for US stocks.
+- Of the published stock events, two survive both the recent evidence and our costs,
+  and both can be tested on data the PC has or the SEC gives away. Insider purchases
+  that are not routine (Cohen, Malloy & Pomorski 2012; clusters: Alldredge & Blank 2019)
+  and takeover bids paid in a tender offer (a deal-risk premium: Mitchell & Pulvino
+  2001). Dead or too weak after 1% costs: the earnings-announcement premium, buybacks,
+  splits, dividend starts, S&P 500 additions, industry momentum, seasonality.
+- Not tested this round: `eod_reversal` (needs 15:30 prices for about 500 stocks a day;
+  D keeps minute bars only for the stocks in play), "lazy prices" (the 10-K texts are a
+  very large download), index deletions (too few events), Swedish strategies (no free
+  price history that keeps delisted stocks), AI-read news (only a forward test can judge
+  it; the backtest years are before the models).
+
+About 41 ideas have been tested on these years, so the bar is higher than lab v1's.
+
+### The pass bar (lab v3)
+
+On 2016-2023, after D's US costs (lab v1's cost model):
+
+- at least 100 trades;
+- the mean of (net return minus SPY's return over the same days) above 0 with **t >= 3.5**,
+  where t counts each calendar month once: the trades bought in a month are averaged
+  into one number, and t is taken over the months (so 30 stocks bought in the same crash
+  are one bet, not 30);
+- better than its random twin (net);
+- net minus SPY positive in at least 5 of the 8 years, and in 2024.
+
+A pass earns a forward test on paper, nothing more: lab v2's machine passed on these
+years and then failed its holdout. Shown, never judged: the result after Avanza's ~1.05%
+and after a cheap broker's ~0.40% a round trip, the other holding times, and the
+diagnostics below. 2025 onward cannot be used (the holdout is spent).
+
+### `insider_clusters` (the rule announced after lab v2, made exact)
+
+- Data: the SEC's Insider Transactions Data Sets (Forms 3, 4 and 5 by quarter, free),
+  2013 Q1 to 2024 Q4. Original Form 4 filings only (no amendments, no Form 5).
+- A purchase: a non-derivative transaction coded P, acquired (A), with shares and price
+  above 0; its value is shares x price.
+- An insider: a reporting owner whose relationship includes Officer or Director (a
+  ten-percent owner or "other" alone does not count). A filing counts as one insider (its
+  first such owner by SEC number), so a joint filing by a director and a family trust is
+  one person.
+- Routine: an insider whose open-market trades (P or S) at that company fell in the same
+  calendar month in each of the three calendar years before. Their purchases are left out.
+  Insiders without that history count.
+- A cluster: on a filing date F, the non-routine purchases filed in the 10 trading days up
+  to and including F come from 2 or more different insiders and add up to $100,000 or
+  more. The event is the first such F. Buy at the open of the first trading day after F:
+  the data carries no time, and a filing dated F is public by 17:30 New York that day.
+  One trade per stock per 63 trading days.
+- The stock: the company's symbol in D's history, by its SEC number (D's SEC map). If
+  that gives several symbols, the one filed on the form; otherwise the busiest one. It must
+  be in D's trade universe on the entry day ($5+, $20M+ a day).
+- Hold 63 trading days and sell at the close (21 and 42 shown). A stock that stops
+  trading is sold at its last close.
+- Random twin: the same stock, a random 63-day window starting in the same year.
+- Diagnostics (shown): entering one day later; clusters with the CEO or CFO among the
+  buyers (by title).
+
+### `tender_offer` (takeover bids paid through a tender offer)
+
+- The event: the first SC TO-T (a third party's tender offer for the shares) or SC 14D9
+  (the company's answer to one) on a company in D's SEC filings. Buy at the first open
+  after the filing was accepted. One per stock per 252 trading days. The stock must be in
+  D's trade universe on the entry day.
+- Sell at the close on its last trading day (the deal closed and the shares were bought
+  out), or after 120 trading days, whichever comes first. A trade still open at the end of
+  the window is not scored.
+- Random twin: the same stock and the same holding time, from a random start in the same
+  year.
+- Diagnostics (shown): the holding time, the share of bids that ended in a buyout (the
+  stock stopped trading within 120 days), and the mean return when it did not.
+
+### Run lab v3
+
+```
+docker compose exec app-d papertrader d data insiders   # once: the SEC's insider files, about 1 GB
+docker compose exec app-d papertrader d lab3            # both strategies, 2016-2024
+```
+
+The report and every trade are saved under `D_DATA_DIR/backtests/` (`*-lab3-*`).
