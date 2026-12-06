@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from alpaca.data.enums import Adjustment, DataFeed
@@ -20,6 +20,18 @@ from alpaca.data.requests import NewsRequest, StockBarsRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 RawBar = dict[str, Any]  # keys: t, o, h, l, c, v, n, vw
+SIP_DELAY = timedelta(minutes=16)  # the free plan serves the full market (SIP) once 15+ minutes old
+
+
+def free_end(end: datetime, feed: Any, now: datetime | None = None) -> datetime:
+    """The latest end Alpaca's free plan accepts on this feed: on the full market (SIP) never
+    the last 15 minutes ("subscription does not permit querying recent SIP data")."""
+    if str(getattr(feed, "value", feed)) != "sip":
+        return end
+    limit = (now or datetime.now(UTC)) - SIP_DELAY
+    return min(end, limit if end.tzinfo is not None else limit.replace(tzinfo=None))  # naive: UTC
+
+
 RawNews = dict[
     str, Any
 ]  # keys: id, headline, summary, author, url, symbols, created_at, updated_at
@@ -111,6 +123,9 @@ class AlpacaSdkData:
         self, symbols: Sequence[str], timeframe: str, start: datetime, end: datetime
     ) -> dict[str, list[RawBar]]:
         amount, unit = split_timeframe(timeframe)
+        end = free_end(end, self._feed)
+        if end <= start:
+            return {}  # nothing old enough yet on the full market
         request = StockBarsRequest(
             symbol_or_symbols=list(symbols),
             timeframe=TimeFrame(amount, _UNITS[unit]),

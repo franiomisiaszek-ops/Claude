@@ -1204,8 +1204,9 @@ class Jobs:
                     "docker compose run --rm app papertrader jobs run NAME"),
                     dedup_key=f"jobs-missed:{day}:{','.join(n for n, _ in missed)}")  # fmt: skip
             if stalled:
-                queue(session, "alert", messages.alert(stalled),
-                      dedup_key=f"monitor-stalled:{now.astimezone(NEW_YORK):%Y-%m-%dT%H}")  # fmt: skip
+                queue(
+                    session, "alert", messages.alert(stalled), dedup_key=f"monitor-stalled:{day}"
+                )  # once a day, not every hour
             session.commit()
         flags = [("monitor", stalled), ("backup", backup), ("clock", clock)]
         return [name for name, _ in missed] + [name for name, problem in flags if problem]
@@ -1254,6 +1255,8 @@ class Jobs:
                 "(after sleep its clock can drift) and check Windows: Settings > Time > Sync now.")  # fmt: skip
 
     def _monitor_stalled(self, session: Any, now: datetime) -> str | None:
+        if "monitor" not in SYSTEM_JOBS.get(self.system, ()):
+            return None  # D has no position monitor
         trading = self.trading_day(new_york_date(now))
         if not self._monitor_due(now, trading):
             return None

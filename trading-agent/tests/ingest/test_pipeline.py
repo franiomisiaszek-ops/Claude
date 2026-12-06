@@ -338,6 +338,36 @@ def test_alpaca_sdk_adapter_pages_through_results_with_the_right_parameters(
     assert data.throttle.calls == 4  # every HTTP request went through the rate limit
 
 
+def test_the_full_market_is_never_asked_for_its_last_15_minutes() -> None:
+    """Alpaca's free plan refuses SIP bars younger than 15 minutes ("subscription does not
+    permit querying recent SIP data"); IEX is live. B's scoring and D's nightly data asked."""
+    from alpaca.data.enums import DataFeed
+
+    from papertrader.ingest.alpaca_data import free_end
+
+    now = datetime(2026, 12, 4, 21, 0, tzinfo=NOW.tzinfo)
+    late = now + timedelta(hours=3)  # D's nightly run asked up to 23:59 New York
+    assert free_end(late, DataFeed.SIP, now) == now - timedelta(minutes=16)
+    assert free_end(late, "sip", now) == now - timedelta(minutes=16)
+    assert free_end(now - timedelta(hours=1), DataFeed.SIP, now) == now - timedelta(hours=1)
+    assert free_end(late, DataFeed.IEX, now) == late  # IEX: no delay
+    naive = free_end(late.replace(tzinfo=None), DataFeed.SIP, now)  # naive times are UTC
+    assert naive.tzinfo is None and naive == (now - timedelta(minutes=16)).replace(tzinfo=None)
+
+
+def test_too_recent_full_market_requests_are_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[Any] = []
+    monkeypatch.setattr(RESTClient, "_one_request", lambda *a, **k: sent.append(a) or {"bars": {}})
+    data = AlpacaSdkData(
+        "PKTEST", "secret", feed="sip", adjustment="all", requests_per_second=10_000
+    )
+    from datetime import UTC
+
+    start = datetime.now(UTC) - timedelta(minutes=5)
+    assert data.bars(["AAPL"], "1Min", start, start + timedelta(minutes=4)) == {}
+    assert sent == []  # nothing old enough yet: no request, no error
+
+
 # ----------------------------------------------------------------------------- CLI
 
 runner = CliRunner()

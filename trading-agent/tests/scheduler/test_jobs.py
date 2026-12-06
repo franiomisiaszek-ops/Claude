@@ -172,7 +172,12 @@ def test_the_watchdog_notices_a_stalled_monitor(world: World) -> None:
     assert "The position monitor has not run since 09:35" in world.notes()[-1].text
     world.at(MONDAY, 10, 45)
     world.jobs.watchdog()
-    assert sum("position monitor" in n.text for n in world.notes()) == 1  # once an hour at most
+    world.at(MONDAY, 13, 5)
+    assert "monitor" in world.jobs.watchdog()
+    assert sum("position monitor" in n.text for n in world.notes()) == 1  # once a day at most
+    world.jobs.system = "D"  # D has no position monitor: never "has not run"
+    with world.jobs.sessions() as session:
+        assert world.jobs._monitor_stalled(session, world.clock[0]) is None
 
 
 def test_the_app_says_how_long_it_was_off(world: World) -> None:

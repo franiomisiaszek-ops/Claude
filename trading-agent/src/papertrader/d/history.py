@@ -220,8 +220,11 @@ class AlpacaHistory:
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame
 
-        from papertrader.ingest.alpaca_data import _UNITS, split_timeframe
+        from papertrader.ingest.alpaca_data import _UNITS, free_end, split_timeframe
 
+        end = free_end(end, self._feed)
+        if end <= start:
+            return {}  # nothing old enough yet
         amount, unit = split_timeframe(timeframe)
         request = StockBarsRequest(
             symbol_or_symbols=list(symbols), timeframe=TimeFrame(amount, _UNITS[unit]), start=start,

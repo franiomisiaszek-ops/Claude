@@ -128,10 +128,16 @@ class AlpacaLive:
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
+        from papertrader.ingest.alpaca_data import free_end
+
         amount, unit = TIMEFRAMES[timeframe]
+        feed = self._full if full_market else self._feed
+        end = free_end(end, feed)
+        if end <= start:
+            return {}  # nothing old enough yet on the full market
         raw = cast(dict[str, Any], self._data.get_stock_bars(StockBarsRequest(
             symbol_or_symbols=list(tickers), timeframe=TimeFrame(amount, TimeFrameUnit[unit]),
-            start=start, end=end, feed=self._full if full_market else self._feed)))  # fmt: skip
+            start=start, end=end, feed=feed)))  # fmt: skip
         bars = raw.get("bars", raw) if isinstance(raw, dict) else {}
         return {t: parse_candles(rows or []) for t, rows in bars.items() if isinstance(rows, list)}
 
