@@ -1723,6 +1723,30 @@ def d_data_extra() -> None:
     typer.echo(", ".join(f"{name}: {n:,} rows" for name, n in counts.items()))
 
 
+@d_data_app.command("insiders")
+def d_data_insiders() -> None:
+    """The SEC's insider trades (Forms 4, 2013-2024, by quarter; free, about 600 MB) for lab v3."""
+    from papertrader.d.extra import ExtraDataError, http_fetch
+    from papertrader.d.insiders import InsiderDataError, refresh
+    from papertrader.d.store import Store, StoreBusyError, StoreFullError
+    from papertrader.db.types import utcnow
+
+    runtime = _system_d()
+    agent = runtime.settings.sec_user_agent
+    if not agent:
+        raise _fail("SEC_USER_AGENT is not set in .env (the SEC requires a contact on every request; "
+                    "system A uses the same setting).")  # fmt: skip
+    store = Store(runtime.settings.d_store, max_gb=runtime.config.desk.data.max_gb)
+    typer.echo("Downloading the SEC's insider files (48 quarters; kept ones are skipped) ...")
+    try:
+        with store.lock():
+            counts = refresh(store, http_fetch(120.0, agent), utcnow().date(), echo=typer.echo)
+    except (ExtraDataError, InsiderDataError, StoreFullError, StoreBusyError) as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"{counts['quarters']} quarters kept ({counts['new']} new), "
+               f"{counts['trades']:,} open-market trades.")  # fmt: skip
+
+
 @d_data_app.command("status")
 def d_data_status() -> None:
     """What the history covers: files, days, size, and survivorship."""
@@ -1886,6 +1910,57 @@ def d_lab(
     stamp = f"{utcnow():%Y%m%d-%H%M}"
     result.trades.write_parquet(folder / f"{stamp}-lab-trades.parquet", compression="zstd")
     (folder / f"{stamp}-lab-report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+    typer.echo("")
+    for line in report:
+        typer.echo(line)
+    typer.echo(f"\n(Trades and this report saved in {folder}.)")
+
+
+@d_app.command("lab3")
+def d_lab3(
+    start: Annotated[
+        str, typer.Option(help="First day, YYYY-MM-DD (default: the development start).")
+    ] = "",
+    end: Annotated[
+        str, typer.Option(help="Last day, YYYY-MM-DD (default: the end of the check year).")
+    ] = "",
+    only: Annotated[
+        list[str] | None, typer.Option(help="Only these strategies (repeat); default: both.")
+    ] = None,
+) -> None:
+    """Lab v3: insider clusters and tender offers (docs/D_LAB.md) and their verdicts."""
+    from datetime import date
+
+    from papertrader.config import get_config, get_settings
+    from papertrader.d.backtest import HoldoutError
+    from papertrader.d.lab3 import STRATEGIES, lines3, run_lab3
+    from papertrader.d.store import Store
+    from papertrader.db.types import utcnow
+
+    settings, desk = get_settings(), get_config().desk
+    unknown = set(only or ()) - set(STRATEGIES)
+    if unknown:
+        raise _fail(
+            f"unknown strategies: {', '.join(sorted(unknown))} (lab v3 has {', '.join(STRATEGIES)})"
+        )
+    try:
+        first = date.fromisoformat(start) if start else None
+        last = date.fromisoformat(end) if end else None
+    except ValueError as exc:
+        raise _fail(f"dates are written YYYY-MM-DD: {exc}") from exc
+    typer.echo("Lab v3 (docs/D_LAB.md) ...")
+    try:
+        result = run_lab3(
+            Store(settings.d_store), desk, first, last, only=only or None, echo=typer.echo
+        )
+    except (HoldoutError, FileNotFoundError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
+    report = lines3(result.trades, desk, result.start, result.end)
+    folder = settings.d_store / "backtests"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{utcnow():%Y%m%d-%H%M}"
+    result.trades.write_parquet(folder / f"{stamp}-lab3-trades.parquet", compression="zstd")
+    (folder / f"{stamp}-lab3-report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     typer.echo("")
     for line in report:
         typer.echo(line)

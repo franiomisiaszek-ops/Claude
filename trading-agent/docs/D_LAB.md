@@ -242,7 +242,7 @@ diagnostics below. 2025 onward cannot be used (the holdout is spent).
 ### Run lab v3
 
 ```
-docker compose exec app-d papertrader d data insiders   # once: the SEC's insider files, about 1 GB
+docker compose exec app-d papertrader d data insiders   # once: the SEC's insider files, about 600 MB
 docker compose exec app-d papertrader d lab3            # both strategies, 2016-2024
 ```
 

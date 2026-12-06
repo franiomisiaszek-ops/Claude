@@ -47,9 +47,10 @@ class ExtraDataError(RuntimeError):
     """A source could not be fetched or read."""
 
 
-def http_fetch(timeout: float = 60.0) -> Fetch:
+def http_fetch(timeout: float = 60.0, user_agent: str = USER_AGENT) -> Fetch:
+    """`user_agent`: the SEC wants a contact (SEC_USER_AGENT); the others get a plain name."""
     client = httpx.Client(
-        timeout=timeout, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+        timeout=timeout, follow_redirects=True, headers={"User-Agent": user_agent}
     )
 
     def fetch(url: str) -> bytes | None:

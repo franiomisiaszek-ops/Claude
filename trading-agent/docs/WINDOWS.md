@@ -450,3 +450,14 @@ call it sends carries Claude's second opinion. That uses the ANTHROPIC_API_KEY a
 ```
 docker compose exec app-d papertrader d odds
 ```
+
+**11. Lab v3: insider buying and takeover bids (docs/D_LAB.md).** First the SEC's insider
+files (free, about 600 MB, 10-20 minutes), then the test (10-20 minutes). It uses the same
+SEC_USER_AGENT in `.env` as step 5:
+
+```bash
+docker compose exec -d app-d sh -c "papertrader d data insiders; papertrader d lab3"
+```
+
+About 40 minutes later, show the newest report with the same command as in step 5 and send
+me a photo of it.

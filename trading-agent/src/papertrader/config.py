@@ -919,6 +919,10 @@ class DeskLab(_Strict):
     pass_t: float = Field(default=3.0, gt=0)
     min_trades: int = Field(default=50, ge=1)
     min_months: int = Field(default=60, ge=1)
+    v3_pass_t: float = Field(default=3.5, gt=0)  # lab v3 (6 Dec 2026): t counted by month
+    v3_min_trades: int = Field(default=100, ge=1)
+    avanza_round_trip: float = Field(default=0.0105, ge=0)  # US stocks: courtage + currency, both ways
+    cheap_round_trip: float = Field(default=0.004, ge=0)  # a cheap ISK broker, US stocks (shown)
 
 
 class DeskMachine(_Strict):
