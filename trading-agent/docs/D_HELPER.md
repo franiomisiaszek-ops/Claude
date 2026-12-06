@@ -3,8 +3,10 @@
 A helper for trading by hand: during the US session it watches the day's stocks in play,
 and when one of D's day-trading setups fires it sends a **call**: buy or short, the
 entry, the stop, the target, when to be out, a size for your Avanza money, and **how sure
-it is**. On top of the setups it applies an experienced trader's rules, and each fresh call
-gets **Claude's second opinion**. It never places an order; you decide. Built 3 Dec 2026
+it is**. On top of the setups it applies an experienced trader's rules, and each call it
+sends gets **Claude's second opinion**. Only the setups on the Telegram list are sent (by
+default gap-and-go, earnings drift and gap fade, the three near break-even in the backtest);
+the others are recorded and scored in the app only. It never places an order; you decide. Built 3 Dec 2026
 (`papertrader.d.helper`); rules and second opinion added 5 Dec 2026 (`papertrader.d.rules`,
 `papertrader.d.review`).
 
@@ -95,7 +97,8 @@ These rules limit losses and bad fills; they do not create an edge.
 
 ## Claude's second opinion
 
-Each fresh call the rules let through goes to Claude before it is sent. Claude reads what a
+Each call about to be sent (fresh, let through by the rules, on the Telegram list) goes to
+Claude first. Claude reads what a
 day trader looks at: the call and the backtest's odds, the stock's day so far (5-minute bars
 and the last 15 minutes, VWAP, the day's high and low, the opening range, yesterday's levels,
 the pre-market range, the gap and ATR), the market (SPY), and **today's headlines**, which
@@ -126,8 +129,9 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
   the same minutes of the 14 days before ($5+, ATR $0.50+), as the backtest does.
 - **Every minute to 15:45**: the minute bars so far go through D's setup detectors. A new
   signal in the trade windows (09:30-12:00 and 15:00-16:00) becomes a call. The rules may
-  hold it back; Claude reviews the fresh ones (the last 2 minutes) that pass. Those go to
-  Telegram [D], at most 8 a day; the page shows all of them.
+  hold it back. The fresh ones (the last 2 minutes) that pass and are on the Telegram list
+  (`telegram_setups`) are reviewed by Claude and go to Telegram [D], at most 8 a day. The
+  page shows all of them; the rest are marked "not sent (app only)".
 - **Every minute to the close**: the calls it sent are played on the live bars, with a
   message when it is time to sell (+1R, the target, the stop, or the time stop).
 - **16:20**: each call is scored on the full market's minute bars with the backtest's own
@@ -143,7 +147,9 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
 ## Settings (`desk.helper` in `config/d.yaml`)
 
 `enabled`, `first_call` (09:36), `last_call` (15:45), `score_time` (16:20), `setups`,
-`telegram`, `max_alerts` (8), `fresh_minutes` (2), `risk_per_trade` (0.5% of
+`telegram`, `telegram_setups` (gap_go, earnings_drift, gap_fade: the only ones sent; add a
+setup's name to have it sent too, or leave the list empty to send none), `max_alerts` (8),
+`fresh_minutes` (2), `risk_per_trade` (0.5% of
 `desk.avanza.capital_sek`, for the size shown). The Avanza steps use `desk.avanza`:
 `limit_slack_r` (0.10), `stop_slack_r` (0.20), `timezone` (Europe/Stockholm).
 

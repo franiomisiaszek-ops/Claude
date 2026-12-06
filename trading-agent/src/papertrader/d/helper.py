@@ -14,8 +14,9 @@ What it does (docs/D_HELPER.md):
   for this call's size.
 * A trader's rules (papertrader.d.rules: day stop, news calendar, spread, halt) can hold a
   call back; it is still recorded and scored, but not sent.
-* Each fresh call the rules let through gets Claude's second opinion (papertrader.d.review:
-  take or skip, what the headlines mean, why), sent with the call.
+* Only the setups in `helper.telegram_setups` are sent; the others are recorded and scored
+  in the app only. Each call it sends gets Claude's second opinion first
+  (papertrader.d.review: take or skip, what the headlines mean, why).
 * Each minute it plays the calls it sent on the live bars and says when it is time to sell
   (`exit_messages`): +1R, the target, the stop, and just before the time stop.
 * After the close it scores every call on the full market's bars with the backtest's
@@ -668,7 +669,8 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
                reviewer: Reviewer | None = None) -> dict[str, Any]:  # fmt: skip
     """One pass of the helper: pick the stocks in play (once a day), then record every new
     signal as a call. The trader's rules (papertrader.d.rules) may hold a call back; a fresh
-    call they let through gets Claude's second opinion (`reviewer`) and is sent."""
+    one they let through, of a setup on the Telegram list, gets Claude's second opinion
+    (`reviewer`) and is sent. It keeps watching the calls it sent until the close."""
     h = cfg.helper
     m_now = latest_minute(now, day)
     if m_now < minute_of(h.first_call) - 1:
@@ -738,13 +740,14 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         told = sum(queue(db, "d_helper", text, dedup_key=key) for key, text in exits)
         for i, (call, plan, fresh) in enumerate(entries):
             hold = holds.get(i)
-            if hold is None and fresh and len(taken) + len(sent_ids) < h.max_alerts:
+            listed = call.setup in h.telegram_setups
+            if hold is None and fresh and listed and len(taken) + len(sent_ids) < h.max_alerts:
                 call.alerted = True
             db.add(call)
             db.flush()
             if hold is not None:
                 db.add(CallHold(call_id=call.id, rule=hold.rule, why=hold.why))
-            elif fresh and reviewer is not None:
+            elif call.alerted and reviewer is not None:
                 briefs.append(
                     (
                         call.id,

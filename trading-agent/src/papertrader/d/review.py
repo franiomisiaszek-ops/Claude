@@ -1,10 +1,10 @@
 """Claude's second opinion on the helper's calls.
 
-For each fresh call that no rule held back, Claude reads what a day trader would look at
-before taking it: the call itself, the stock's day so far (5-minute bars, the last 15
-minutes, VWAP, the day's high and low, the opening range, yesterday's levels, the
-pre-market range), what the market is doing, today's headlines, and the backtest's odds for
-the pattern. It answers take or skip, how confident, what the headlines mean for this
+For each call the helper sends (fresh, no rule held it back, on the Telegram list), Claude
+reads what a day trader would look at before taking it: the call itself, the stock's day so
+far (5-minute bars, the last 15 minutes, VWAP, the day's high and low, the opening range,
+yesterday's levels, the pre-market range), what the market is doing, today's headlines, and
+the backtest's odds for the pattern. It answers take or skip, how confident, what the headlines mean for this
 trade, why, and what would make it fail. The answer goes out with the call.
 
 Honest limits: a language model remembers the past it was trained on, so this cannot be

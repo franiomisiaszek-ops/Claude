@@ -996,6 +996,9 @@ class DeskHelper(_Strict):
     score_time: time = time(16, 20)  # outcomes, from the full market's bars (15+ minutes old)
     setups: tuple[str, ...] = HELPER_SETUPS
     telegram: bool = True  # fresh calls on Telegram [D] (the app page shows all of them)
+    # Only these setups' calls are sent (and reviewed by Claude); the others are recorded and
+    # scored in the app only. The default: the three near break-even in D2's backtest.
+    telegram_setups: tuple[str, ...] = ("gap_go", "earnings_drift", "gap_fade")
     max_alerts: int = Field(default=8, ge=0)  # Telegram calls a day
     fresh_minutes: int = Field(default=2, ge=1)  # older signals (a missed minute) are only recorded
     risk_per_trade: Fraction = 0.005  # of desk.avanza.capital_sek: the size shown with each call
@@ -1005,6 +1008,8 @@ class DeskHelper(_Strict):
         unknown = set(self.setups) - set(HELPER_SETUPS)
         if unknown:
             raise ValueError(f"desk.helper.setups: unknown setups {sorted(unknown)}")
+        if set(self.telegram_setups) - set(self.setups):
+            raise ValueError("desk.helper.telegram_setups must be among desk.helper.setups")
         if not self.first_call < self.last_call < self.score_time:
             raise ValueError("desk.helper: first_call < last_call < score_time")
         return self

@@ -221,8 +221,16 @@ def test_the_stocks_in_play_from_the_live_feed(store: Store) -> None:
         choose(store, cfg, DAYS[2], feed.bars(scan, opens, opens + timedelta(minutes=5)))
 
 
+def every_setup() -> DeskConfig:
+    """The test days' signals are not among the default Telegram setups: send them all."""
+    cfg = desk()
+    return cfg.model_copy(
+        update={"helper": cfg.helper.model_copy(update={"telegram_setups": cfg.helper.setups})}
+    )
+
+
 def test_calls_minute_by_minute(store: Store, sessions: sessionmaker[Session]) -> None:
-    cfg, feed = desk(), Feed(store)
+    cfg, feed = every_setup(), Feed(store)
     with pytest.raises(NotReady, match="before the first call"):
         run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(9, 33)), DAY, CLOSE)
     early = at_new_york(DAY, time(10, 0))
@@ -292,9 +300,32 @@ def test_scoring_after_the_close(store: Store, sessions: sessionmaker[Session]) 
         score_day(sessions, cfg, feed, DAY, CLOSE)  # once
 
 
+def test_the_telegram_list_must_be_known_setups() -> None:
+    from pydantic import ValidationError
+
+    from papertrader.config import DeskHelper
+
+    with pytest.raises(ValidationError, match="telegram_setups"):
+        DeskHelper(setups=("gap_go", "orb15"), telegram_setups=("gap_go", "earnings_drift"))
+    assert DeskHelper(telegram_setups=()).telegram_setups == ()  # nothing on Telegram
+
+
+def test_only_the_listed_setups_are_sent(store: Store, sessions: sessionmaker[Session]) -> None:
+    cfg, second = desk(), Second()  # the default list: gap-and-go, earnings drift, gap fade
+    assert set(cfg.helper.telegram_setups) == {"gap_go", "earnings_drift", "gap_fade"}
+    run_minute(sessions, store, cfg, Feed(store), at_new_york(DAY, time(10, 0)), DAY, CLOSE, second)
+    with sessions() as db:
+        calls = db.scalars(select(DayCall)).all()
+        fresh = [c for c in calls if c.signal["m"] in (28, 29)]
+        assert fresh and not {c.setup for c in fresh} & set(cfg.helper.telegram_setups)
+        assert not any(c.alerted for c in calls)  # recorded and scored in the app only
+        assert not second.briefs and not db.scalars(select(CallReview)).all()  # no AI spend
+        assert not db.scalars(select(m.Notification)).all()
+
+
 def test_rules_and_the_second_opinion(store: Store, sessions: sessionmaker[Session],
                                       monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    cfg, feed, second = desk(), Feed(store), Second()
+    cfg, feed, second = every_setup(), Feed(store), Second()
     run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(10, 0)), DAY, CLOSE, second)
     with sessions() as db:
         calls = db.scalars(select(DayCall)).all()

@@ -93,6 +93,8 @@ desk:
     stop_slack_r: 0.20         # ...and the stop loss's sell limit 0.2R below the stop, so they fill
     timezone: Europe/Stockholm # times in those steps (Avanza's clock)
   helper:                      # the day-trading helper (docs/D_HELPER.md); the defaults are shown
+    telegram_setups: [gap_go, earnings_drift, gap_fade]  # only these go to Telegram (the
+                               # three near break-even); the others are in the app only
     rules:                     # a trader's rules: a call held back is still recorded and scored
       enabled: true
       losses_in_a_row: 3       # no more calls today after 3 losing calls in a row...

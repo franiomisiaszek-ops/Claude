@@ -35,7 +35,7 @@
         <span class="row"><span class="act {{ 'buy' if c.action == 'BUY' else 'short' }}">{{ c.action }}</span><span class="ticker">{{ c.symbol }}</span>
           <span class="badge {{ c.grade_class }}">{{ c.grade }}</span></span>
         <span class="when">{{ c.at }}</span>
-        <small class="sub muted">{{ c.setup }}{% if c.held %} · <span class="badge bad">held back: {{ c.held }}</span>{% elif not c.alerted %} · not sent{% endif %}</small>
+        <small class="sub muted">{{ c.setup }}{% if c.held %} · <span class="badge bad">held back: {{ c.held }}</span>{% elif not c.alerted %} · not sent{% if c.app_only %} (app only){% endif %}{% endif %}</small>
       </div>
       {% if c.held %}<p class="small muted">{{ c.held_why[:1]|upper }}{{ c.held_why[1:] }}. Recorded and scored, but not a call to take.</p>{% endif %}
       <p class="small">
