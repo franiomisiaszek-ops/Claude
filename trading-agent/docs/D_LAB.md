@@ -247,3 +247,26 @@ docker compose exec app-d papertrader d lab3            # both strategies, 2016-
 ```
 
 The report and every trade are saved under `D_DATA_DIR/backtests/` (`*-lab3-*`).
+
+**Results (December 2026, 2016-2024): nothing passed.**
+
+| | trades | net minus SPY | t (by month) | good years | 2024 | net | random twin |
+|---|---|---|---|---|---|---|---|
+| `insider_clusters` | 1,480 | +2.2% | 0.8 | 5/8 | +0.4% | +7.2% | +9.1% |
+| `tender_offer` | 138 | -3.3% | -2.5 | 2/8 | -12.5% | +0.8% | +8.7% |
+
+- `insider_clusters`: the average beats SPY, but it is noise. Half the trades beat SPY,
+  the years swing from +8% to -6%, and t is 0.8 against the 3.5 needed. The same stocks on
+  random days of the same year did better (+9.1% against +7.2%), so the gain comes from
+  the kind of stock insiders buy (small, beaten down, risky), not from their timing. The
+  CEO/CFO subgroup looked better (+3.2% against SPY), but that is a subgroup picked after
+  seeing the results, and with the holdout spent it cannot be checked on other years.
+- `tender_offer`: clearly negative. Note on the implementation: SEC filing histories list
+  an SC TO-T under the bidder as well as the target, and the data does not say which is
+  which. So most of the 138 trades were bidders: only 27% stopped trading within 120 days.
+  This does not change the verdict. The deals that did close, the best case, made +0.1%
+  net (-1.3% against SPY): by the first open after the filing, the bid is already in the
+  price.
+
+With lab v3, about 43 ideas have been tested on 2016-2024, and none has a verified edge
+after costs. No further stock-event tests are planned on these years.
