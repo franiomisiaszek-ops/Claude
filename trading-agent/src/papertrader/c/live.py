@@ -199,14 +199,18 @@ def order_pending(plan: Plan, order: Any, cfg: PortfolioConfig) -> Any:
     reason = str(plan.reasons.get(order.ticker, "the T-bill fund (cash)" if order.ticker == cfg.cash_fund
                                   else "no longer chosen")).removeprefix("in: ").removeprefix("out: ")  # fmt: skip
     review = plan.review.get(order.ticker) if isinstance(plan.review, dict) else None
+    hold = ""  # a holding time only means something for a buy
     if order.side == "buy":
+        hold = "as long as its trend lasts (checked every Friday)"
         against = (f"Claude's review: {review['reason']}" if review else
                    "trends can turn quickly; the 20% emergency stop and the Friday check limit the damage")  # fmt: skip
+    elif order.weight_target > 0:
+        against = (f"only a trim back to {order.weight_target:.0%}: if it keeps rising, "
+                   "the smaller holding gains less")  # fmt: skip
     else:
-        against = "it may keep rising after the sale; the rules sell only when it falls out of the top or its trend breaks"
+        against = "it may turn up again after the sale; if it qualifies again, a later Friday buys it back"
     return Pending(ref=f"c:{plan.id}:{order.ticker}:{order.side}", side=order.side.upper(), ticker=order.ticker,
-                   source="rebalance", shares=order.qty, price=f"limit {money(order.limit)}",
-                   hold="as long as its trend lasts (checked every Friday)",
+                   source="rebalance", shares=order.qty, price=f"limit {money(order.limit)}", hold=hold,
                    reasons=(reason, f"weight {order.weight_now:.0%} now, target {order.weight_target:.0%}"),
                    against=against, details={"plan_id": plan.id})  # fmt: skip
 

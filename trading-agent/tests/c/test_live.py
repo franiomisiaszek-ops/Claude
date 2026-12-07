@@ -281,3 +281,24 @@ def test_c_monitor_knows_its_own_funds() -> None:
     managed = managed_elsewhere("C", config)
     assert {"SGOV", "SHY", "USO", "UUP", "VNQ", "BIL"} <= managed and "TSLA" not in managed
     assert managed_elsewhere("B", config) == frozenset()
+
+
+def test_a_sell_heads_up_shows_no_holding_time() -> None:
+    """A sale has nothing to hold; a full exit and a trim each give their own risk."""
+    from types import SimpleNamespace
+
+    from papertrader.c.strategy import OrderPlan
+    from papertrader.notify.warnings import render
+
+    plan = SimpleNamespace(id=1, reasons={"USO": "out: only 2 of 4 returns positive"}, review={})
+    cfg = c_config().portfolio
+    due = datetime(2026, 12, 7, 14, 35, tzinfo=UTC)
+
+    def text(order: OrderPlan) -> str:
+        return render([live.order_pending(plan, order, cfg)], due, buttons=True, early=False)  # type: ignore[arg-type]
+
+    exit_ = text(OrderPlan("USO", "sell", 4, 138.15, 0.02, 0.0))
+    assert "hold " not in exit_ and "only 2 of 4 returns positive" in exit_
+    assert "a later Friday buys it back" in exit_
+    assert "only a trim back to 10%" in text(OrderPlan("GLD", "sell", 2, 300.0, 0.14, 0.10))
+    assert "hold as long as its trend lasts" in text(OrderPlan("GLD", "buy", 2, 300.0, 0.05, 0.10))
