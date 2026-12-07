@@ -387,3 +387,24 @@ def test_every_minute_bar_is_inside_its_day(store: Store, sessions: sessionmaker
     local = full["ts"].dt.convert_time_zone("America/New_York")
     assert local.dt.date().unique().to_list() == [day]
     assert local.dt.time().min() >= time(4, 0) and local.dt.time().max() < time(20, 0)
+
+
+def test_the_nightly_download_never_asks_for_the_last_15_minutes() -> None:
+    """Alpaca's free plan refuses full-market (SIP) bars younger than 15 minutes."""
+    source = history_module.AlpacaHistory("key", "secret")
+    asked: list[datetime] = []
+
+    def alpaca(request: Any) -> dict[str, Any]:
+        end = request.end if request.end.tzinfo else request.end.replace(tzinfo=UTC)
+        asked.append(end)
+        if end > datetime.now(UTC) - timedelta(minutes=15):
+            raise AssertionError("subscription does not permit querying recent SIP data")
+        return {}
+
+    source._bars.get_stock_bars = alpaca
+    now = datetime.now(UTC)
+    source.stock_bars(["SPY"], "1Day", now - timedelta(days=5), now + timedelta(hours=3),
+                      adjustment="all")  # fmt: skip
+    assert source.stock_bars(["SPY"], "1Min", now - timedelta(minutes=5), now,
+                             adjustment="raw") == {}  # fmt: skip
+    assert len(asked) == 1  # the second one is not sent at all
