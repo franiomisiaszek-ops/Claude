@@ -682,6 +682,40 @@ def test_the_day_trade_helper_page(engine: Engine, database_url: str, tmp_path: 
         d_engine.dispose()
 
 
+D_START = MONDAY - timedelta(days=91)  # the machine's first trade in the seeded history
+
+
+def seed_d_record(db: Any) -> None:
+    """Three months of D's closing values, 60 machine orders and the helper's scored calls."""
+    import math
+
+    from papertrader.d.models import DayCall, MachineOrder, MachinePlan, MachineValue
+
+    db.add(MachinePlan(trade_day=D_START, made_at=at_new_york(D_START, time(0)), targets={"SGOV": 0.98},
+                       details={}, status="done", orders=[]))  # fmt: skip
+    day, k = D_START - timedelta(days=3), 0
+    while day <= MONDAY - timedelta(days=3):
+        if day.weekday() < 5:
+            equity = 100_000 * (1 + 0.0004 * k + 0.012 * math.sin(k / 6))
+            db.add(MachineValue(day=day, equity=round(equity, 2), cash=500.0, spy=600 * (1 + 0.0007 * k),
+                                tbills=100 * (1 + 0.00017 * k), source="history" if k < 5 else "account"))  # fmt: skip
+            k += 1
+        day += timedelta(days=1)
+    statuses = ["filled", "filled", "expired", "filled", "canceled", "refused"]
+    for n in range(60):
+        status = statuses[n % len(statuses)]
+        symbol = ["SGOV", "BTC/USD", "SVXY", "ETH/USD"][n % 4]
+        filled = status == "filled"
+        db.add(MachineOrder(key=f"order-{n}" if status != "refused" else f"refused:1:{symbol}:buy:{n}", plan_id=1,
+                            trade_day=D_START + timedelta(days=n), symbol=symbol, side="buy" if n % 2 else "sell",
+                            qty=12.0 if "/" not in symbol else 0.125, filled_qty=(12.0 if "/" not in symbol else 0.125) if filled else 0.0,
+                            fill_price=(100.5 if "/" not in symbol else 96_000.0) if filled else None, status=status,
+                            note="Alpaca refused to place an order: insufficient buying power" if status == "refused" else None))  # fmt: skip
+    for n in range(8):
+        db.add(DayCall(day=MONDAY - timedelta(days=30 - 3 * n), symbol="NVDA", setup="orb15", signal={}, atr=2.0,
+                       odds={"avg_r": 0.05}, alerted=True, status="scored", outcome={"r": [1.2, -1.0, 0.4, -1.0, 2.0, -0.6, 0.8, -1.0][n]}))  # fmt: skip
+
+
 def seed_d(database_url: str) -> Engine:
     """System D with a machine plan, orders, a data plant, jobs and live account numbers."""
     from papertrader.d.models import DataPart, MachinePlan
@@ -690,6 +724,7 @@ def seed_d(database_url: str) -> Engine:
     provision(d_engine, "D")
     friday = MONDAY - timedelta(days=3)
     with make_session_factory(d_engine)() as db:
+        seed_d_record(db)
         db.add(MachinePlan(trade_day=friday, made_at=NOW - timedelta(days=4), targets={"SGOV": 0.98},
                            details={"level": 1.0}, status="done", orders=[]))  # fmt: skip
         db.add(MachinePlan(
@@ -740,5 +775,59 @@ def test_system_d_has_a_section_of_its_own(engine: Engine, database_url: str, tm
         helper = client.get("/day").text
         assert "Day trade helper" in helper and 'class="t-d on"' in helper and 'href="/d"' in helper
         assert database_url not in page
+    finally:
+        d_engine.dispose()
+
+
+def test_system_d_shows_its_value_over_time_and_every_order(engine: Engine, database_url: str, tmp_path: Path) -> None:  # fmt: skip
+    d_engine = seed_d(database_url)
+    try:
+        client = make_client(database_url, tmp_path)
+        log_in(client)
+        page = client.get("/d").text
+        assert "could not be built" not in page, page[:3000]
+        assert " style=" not in page and "<script>" not in page  # nothing inline (CSP)
+        assert "Value since the start" in page and "Total return" in page and "Biggest drop" in page
+        assert (
+            f'<div class="value">{(NOW.date() - D_START).days}</div>' in page
+        )  # days since the start
+        chart = json.loads(re.search(r'data-chart="([^"]*)"', page).group(1).replace("&#34;", '"'))  # type: ignore[union-attr]
+        names = [s["name"] for s in chart["series"]]
+        assert names == ["D", "SPY", "T-bills"] and chart["unit"] == "$" and chart["zero"] is False
+        d_line, spy, tbills = (s["points"] for s in chart["series"])
+        assert d_line[0][1] == spy[0][1] == tbills[0][1]  # all three start at D's value
+        assert chart["series"][0]["slot"] in ("up", "down") and chart["series"][2]["dash"] is True
+        assert (
+            d_line[0][0] < D_START.isoformat() <= d_line[1][0]
+        )  # from the close before the first trade
+        month = client.get("/d?range=1m").text
+        short = json.loads(re.search(r'data-chart="([^"]*)"', month).group(1).replace("&#34;", '"'))  # type: ignore[union-attr]
+        assert 20 <= len(short["series"][0]["points"]) <= 25 < len(d_line)
+        assert 'href="/d?range=1m" data-stay class="on" aria-current="true"' in month
+        span, older_link, newer_link = (
+            "1\u201350 of 60",
+            "Older \u203a",
+            "\u2039 Newer",
+        )  # as the page writes them
+        assert (
+            "Trade history" in page and "60 orders" in page and span in page and older_link in page
+        )
+        assert "40 more on this page" in page  # the first 10 shown, the rest one tap away
+        assert "Bitcoin" in page and "T-bills" in page and "insufficient buying power" in page
+        assert (
+            'class="badge bad">refused' in page
+            and 'class="badge ok">filled' in page
+            and "expired" in page
+        )
+        assert "$12,000" in page  # 0.125 BTC at $96,000
+        older = client.get("/d?page=2").text
+        last = "51\u201360 of 60"
+        assert last in older and newer_link in older and older_link not in older
+        assert (
+            last in client.get("/d?page=99").text and span in client.get("/d?page=x&range=zz").text
+        )
+        assert (
+            "calls, not trades" in page and "&#34;unit&#34;: &#34;R&#34;" in page
+        )  # the helper's own chart
     finally:
         d_engine.dispose()

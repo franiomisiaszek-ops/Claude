@@ -343,3 +343,21 @@ table.metrics th[scope=row] { color: var(--ink-2); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* System D's value chart (/d): D's own line is green while it is up from the start of the
+   chart and red while it is down (the one chart where a line means up or down); SPY grey
+   dashed, T-bills sky blue dashed. */
+:root { --sup: var(--up); --sdown: var(--down); --stb: var(--s0); }
+.dot.sup { background: var(--sup); } .dot.sdown { background: var(--sdown); } .dot.stb { background: var(--stb); }
+.chart .legend i.dash.stb { background: repeating-linear-gradient(90deg, var(--stb) 0 4px, transparent 4px 7px); }
+@media (min-width: 560px) { .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.seg.ranges { margin: 14px 0 8px; }
+ul.trades { list-style: none; margin: 0; padding: 0; }
+ul.trades > li { padding: 11px 0; border-bottom: 1px solid var(--grid); }
+ul.trades > li:last-child { border-bottom: 0; }
+ul.trades .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+ul.trades .line + .line { margin-top: 5px; }
+ul.trades .name { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.trades .what { flex: 1; min-width: 0; color: var(--ink-2); font: 12px var(--mono); }
+ul.trades .why { color: var(--bad-ink); font-size: 12px; margin-top: 5px; overflow-wrap: anywhere; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }

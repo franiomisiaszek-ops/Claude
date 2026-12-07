@@ -11,7 +11,7 @@ fine on the PC too. It replaces the old Streamlit dashboard.
 | **Compare** | The experiment: return after costs, return vs SPY, drawdown (charts), and the numbers: Sharpe, hit rate, IC, Brier, trades, dollars traded, estimated trading costs, Claude and data costs, net profit at $1,000, the pre-registered tests |
 | **Trades** | Open positions with live P&L, entry, target, stop and time left; closed trades with how they ended and which agents were right; C's orders |
 | **Planned** | What is about to be bought or sold, why, and when: A's and B's ideas before 09:35, sells waiting, B's intraday plans (with **Skip**), C's weekly plan |
-| **System D** | System D on its own, apart from the A/B/C experiment. **Machine** (`/d`): D's paper account (value, today, holdings), the machine's plan (target holdings, risk level, sleeves, volatility and crypto signals, orders), the day helper's live record, D's jobs and data plant (failures flagged), the plan log and the research record. **Day helper** (`/day`): the helper's calls with their odds |
+| **System D** | System D on its own, apart from the A/B/C experiment. **Machine** (`/d`): D's value since the machine's first trade against SPY and T-bills (chart with 1M / 3M / All, total return, vs SPY, biggest drop, days since the start), D's paper account (value, today, holdings), the machine's plan (target holdings, risk level, sleeves, volatility and crypto signals, orders), the trade history (every machine order with its fill, refused and unfilled ones too), the day helper's live record and its result in R over time (calls, not trades), D's jobs and data plant (failures flagged), the plan log and the research record. **Day helper** (`/day`): the helper's calls with their odds |
 | **More** | C portfolio (weekly plan, the Avanza list, its backtest) · Decisions and reports (every agent report with its sources) · News on held stocks · Post-mortems · Agents · Pattern model · Costs · Jobs and messages · Settings and buttons |
 
 Live prices come from the hub, which stores each paper account's numbers every 2 minutes
@@ -26,6 +26,49 @@ and grey (SPY), always with their names.
 system, and **Skip** one of B's planned intraday trades. Each one opens a "Please confirm"
 page first, is written to the activity log (Settings), and sends you a Telegram message.
 Skip buttons for every order come with the Telegram upgrade (phase X6).
+
+## System D's value chart and trade history
+
+**Where the numbers come from.** A daily job, `d_record` (16:30 New York, trading days,
+`desk.machine.record_time`), copies them from D's own Alpaca paper login into two tables
+of D's own, and the page reads only those:
+
+* `d_machine_values`: the account's value after each close, read from the account; SPY's
+  and the T-bill fund's (`desk.machine.cash_fund`, SGOV) daily closes with dividends added
+  back, asked for again on every run so the whole series stays on one basis. On its first
+  run (and after any day the PC was off) it fills in the missing days from Alpaca's
+  portfolio history, from a week before the machine's first trade.
+* `d_machine_orders`: every order whose client id starts with `d-m` (the machine's), with
+  the filled quantity, the average fill price and Alpaca's final status (filled, expired,
+  canceled, rejected). The machine also writes each order there the moment it places it,
+  including the ones Alpaca refused (status `refused`, with Alpaca's reason); orders
+  refused before this existed are read back from the plans' notes.
+
+**Why a table of our own, not Alpaca's history at each page view.** The web app holds no
+Alpaca keys and makes no outside calls (see Security), so the page stays fast and keeps
+working when Alpaca is slow or down. The tables are in the nightly database backup, while
+a paper account's history is gone if the account is ever reset. Alpaca's portfolio
+history is recomputed on its side and has had gaps. And it is how A, B and C record their
+own closing values. Alpaca is still the source: the job only copies what it reports.
+
+**How it is drawn.** The line starts at the close before the machine's first trade, one
+point per trading day. SPY (grey, dashed) and T-bills (blue, dashed) start at D's value on
+the chart's first day, so the three can be compared by eye; each range (1M, 3M, All)
+starts them again at its own first day. D's line is green when it is above where the chart
+starts and red when below. The numbers above the chart are always since the start: total
+return, vs SPY (D's return minus SPY's, in percentage points), biggest drop (the deepest
+fall from a peak) and calendar days since the first trade. Before the second close is
+recorded there is no chart, only a note.
+
+**Trade history.** Newest first, 50 per page (10 shown, the rest one tap away, then
+**Older ›**). Each order shows the date, buy or sell, the symbol and what it is (T-bills,
+short volatility, long volatility, Bitcoin, Ether), the quantity, the fill price, the
+value (shares filled times the fill price) and the status. Orders placed today show at
+once; their fills appear after the 16:30 record.
+
+**The day helper is separate.** It never places an order and is not in the value. Its
+card says "calls, not trades" and adds a chart of its live result in R, added up day by
+day over every scored call (the same calls as its live record).
 
 ## Hosting: what was chosen
 

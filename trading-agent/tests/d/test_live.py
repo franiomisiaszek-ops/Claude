@@ -25,7 +25,7 @@ from papertrader.d.live import (
     trade,
 )
 from papertrader.d.machine import Machine, combine
-from papertrader.d.models import DBase, MachinePlan
+from papertrader.d.models import DBase, MachineOrder, MachinePlan
 from papertrader.d.store import Store
 from papertrader.db import models as m
 from papertrader.db.base import Base
@@ -181,6 +181,13 @@ def test_the_morning_orders(sessions: sessionmaker[Session]) -> None:
         plan = session.scalars(select(MachinePlan)).one()
         assert plan.status == "done" and len(plan.orders) == 3
         assert "orders placed" in session.scalars(select(m.Notification)).one().text
+        recorded = {
+            o.symbol: o for o in session.scalars(select(MachineOrder)).all()
+        }  # the app's history, at once
+        assert (
+            set(recorded) == {"SVXY", "BTC/USD", "SGOV"} and recorded["SVXY"].status == "accepted"
+        )
+        assert recorded["SVXY"].plan_id == plan.id and recorded["SVXY"].trade_day == TRADE_DAY
     with pytest.raises(NotReady, match="no plan"):
         trade(sessions, desk(), broker, OPEN)  # once a day
 
@@ -196,6 +203,15 @@ def test_no_orders_when_paused_closed_or_refused(sessions: sessionmaker[Session]
     refused = Broker(fail="SVXY")
     result = trade(sessions, desk(), refused, OPEN)
     assert result["failed"] == 1 and "not allowed" in result["summary"]
+    with sessions() as session:
+        row = session.scalars(select(MachineOrder).where(MachineOrder.status == "refused")).one()
+        assert (row.symbol, row.side, row.qty, row.limit_price) == (
+            "SVXY",
+            "buy",
+            50,
+            pytest.approx(50.25),
+        )
+        assert "not allowed" in (row.note or "")
 
 
 def test_the_machine_state_matches_the_backtest() -> None:

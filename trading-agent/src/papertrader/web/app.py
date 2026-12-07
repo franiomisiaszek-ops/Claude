@@ -441,8 +441,15 @@ def create_app(settings: Settings | None = None, config: AppConfig | None = None
         from papertrader.web.desk import desk_overview
 
         desk = state.get_desk()
+        span = request.query_params.get("range", "all")
+        try:
+            page = int(request.query_params.get("page", "1"))
+        except ValueError:
+            page = 1
         return {
-            "desk": desk_overview(desk, state.now()) if desk is not None else None,
+            "desk": desk_overview(desk, state.now(), span=span, page=page)
+            if desk is not None
+            else None,
             "autorefresh": 120 if market_hours(state.now()) else 0,
         }
 

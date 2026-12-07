@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
 {% block title %}System D · papertrader{% endblock %}
 
 {% macro ring(value, label, sub='') %}
@@ -25,6 +26,28 @@
 {% if desk.jobs_failed or desk.data_failed %}
 <div class="banner bad">{{ desk.jobs_failed }} job(s) failed on their last run{% if desk.data_failed %}, {{ desk.data_failed }} data part(s) failed{% endif %}: see <a href="#check">Systems check</a>.</div>
 {% endif %}
+
+{% set v = desk.value %}{% set t = desk.trades %}
+<section class="card hud" id="value" aria-label="Value since the start">
+  <div class="row"><h2 class="grow">Value since the start</h2>
+    {% if v and v.as_of %}<span class="badge">{{ v.as_of.strftime('%a %d %b') }} close</span>{% endif %}</div>
+  {% if not v %}
+  <p class="muted">The chart starts on the machine's first trading day.</p>
+  {% elif v.points < 2 %}
+  <p class="muted">The machine started on {{ v.start.strftime('%a %d %b %Y') }}. The daily record ({{ mc.record_time.strftime('%H:%M') }} New York) adds the account's value after each close; the chart starts once there are two.</p>
+  {% else %}
+  <div class="big {{ v.total|cls }}">{{ v.value|money(0) }}</div>
+  <div class="stats four">
+    <div class="stat"><div class="label">Total return</div><div class="value {{ v.total|cls }}">{{ v.total|pct(2) }}</div></div>
+    <div class="stat"><div class="label">vs SPY</div><div class="value {{ v.vs_spy|cls }}">{{ v.vs_spy|pct(2) }}</div></div>
+    <div class="stat"><div class="label">Biggest drop</div><div class="value {{ 'down' if v.drawdown < -0.00005 else '' }}">{{ v.drawdown|pct(2) }}</div></div>
+    <div class="stat"><div class="label">Days since start</div><div class="value">{{ v.days }}</div></div>
+  </div>
+  <div class="seg ranges" role="group" aria-label="Chart range">{% for key, name in v.ranges %}<a href="/d?range={{ key }}{{ '&page=%d'|format(t.page) if t.page > 1 }}" data-stay class="{{ 'on' if key == v.span else '' }}"{% if key == v.span %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</div>
+  {{ ui.chart(v.lines, '$', "D's value, SPY and T-bills from the same start", zero=false, slots={'D': 'up' if v.up else 'down', 'T-bills': 'tb'}, dashed=['T-bills']) }}
+  <p class="small muted">The machine's first trade was on {{ v.start.strftime('%d %b %Y') }}; the line starts at the close before it, one point per trading day. SPY and T-bills ({{ mc.cash_fund }}, dividends included) start at D's value on the chart's first day. vs SPY: D's return minus SPY's. Biggest drop: the deepest fall from a peak. Paper money, and Alpaca's paper account pays no dividends on D's own T-bill fund.</p>
+  {% endif %}
+</section>
 
 <section class="card hud" aria-label="Paper account">
   <div class="row"><h2 class="grow">Paper account</h2>
@@ -96,9 +119,35 @@
   <p class="small muted">Paper only: the machine failed its sealed 2025–2026 test{% if not mc.avanza_copy %}, so nothing here is meant for Avanza{% endif %}.</p>
 </section>
 
-<section class="card hud" aria-label="Day helper">
+<section class="card hud" id="trades" aria-label="Trade history">
+  <div class="row"><h2 class="grow">Trade history</h2>{% if t.total %}<span class="small muted">{{ t.total }} order{{ 's' if t.total != 1 }}</span>{% endif %}</div>
+  {% if not t.rows %}
+  <p class="muted small">No orders yet. The machine trades at {{ mc.trade_time.strftime('%H:%M') }} New York; each order shows here at once, and its fill after the close.</p>
+  {% else %}
+  {% macro order_rows(rows) %}<ul class="trades">
+    {% for o in rows %}<li>
+      <div class="line"><span class="act {{ 'buy' if o.side == 'buy' else 'sell' }}">{{ o.side|upper }}</span><span class="ticker">{{ o.symbol }}</span><span class="name">{{ o.label }}</span><b class="num">{{ o.value|money(0) if o.value else '–' }}</b></div>
+      <div class="line"><span class="what">{{ o.day.strftime('%d %b %Y') }} · {% if o.price %}{% if o.filled and o.qty and o.filled < o.qty %}{{ o.filled|num(6) }} of {% endif %}{{ (o.filled or o.qty)|num(6) }} at {{ o.price|money(2 if o.price < 1000 else 0) }}{% else %}{{ o.qty|num(6) }}, no fill{% endif %}</span><span class="badge {{ o.kind }}">{{ o.status }}</span></div>
+      {% if o.note %}<div class="why">{{ o.note }}</div>{% endif %}
+    </li>{% endfor %}
+  </ul>{% endmacro %}
+  {{ order_rows(t.rows[:10]) }}
+  {% if t.rows|length > 10 %}<details id="more-orders"><summary>{{ t.rows|length - 10 }} more on this page</summary>{{ order_rows(t.rows[10:]) }}</details>{% endif %}
+  {% if t.pages > 1 %}
+  <div class="pager">
+    {% if t.page > 1 %}<a class="btn small" data-stay href="/d?range={{ v.span if v else 'all' }}&page={{ t.page - 1 }}">‹ Newer</a>{% else %}<span></span>{% endif %}
+    <span class="small muted num">{{ t.first }}–{{ t.last }} of {{ t.total }}</span>
+    {% if t.page < t.pages %}<a class="btn small" data-stay href="/d?range={{ v.span if v else 'all' }}&page={{ t.page + 1 }}">Older ›</a>{% else %}<span></span>{% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+  <p class="small muted">Every order the machine placed on D's paper account, newest first, refused and unfilled ones included. Value: shares filled times the fill price.</p>
+</section>
+
+<section class="card hud" aria-label="Day helper: calls, not trades">
   {% set h = desk.helper %}{% set r = h.record %}
-  <div class="row"><h2 class="grow">Day helper</h2><a class="btn small" href="/day">Open ›</a></div>
+  <div class="row"><h2 class="grow">Day helper</h2><span class="badge warn">calls, not trades</span><a class="btn small" href="/day">Open ›</a></div>
+  <p class="small muted">It never places an order and is not in the value above. Each call is scored after the close as if it had been taken; R is the result in units of the call's planned risk.</p>
   {% if not h.on %}<p class="muted small">Switched off (desk.helper.enabled).</p>{% endif %}
   <div class="stats three">
     <div class="stat"><div class="label">Calls today</div><div class="value">{{ h.today }}</div></div>
@@ -112,6 +161,10 @@
     <div class="stat"><div class="label">In total</div><div class="value {{ r.total_r|cls }}">{{ '%+.1f'|format(r.total_r) }}R</div></div>
     <div class="stat"><div class="label">Backtest expected</div><div class="value">{{ '%+.2f'|format(r.expected_r) ~ 'R' if r.expected_r is not none else '–' }}</div></div>
   </div>
+  {% if h.curve %}
+  <h3>Live result, added up</h3>
+  {{ ui.chart([('Calls', h.curve)], 'R', 'The helper calls, live result in R, added up', zero=true, area=true, height=150, slots={'Calls': 'up' if h.curve[-1][1] >= 0 else 'down'}) }}
+  {% endif %}
   {% else %}<p class="muted small">No scored calls yet{% if h.last_day %} (last call {{ h.last_day.strftime('%a %d %b') }}){% endif %}.</p>{% endif %}
 </section>
 

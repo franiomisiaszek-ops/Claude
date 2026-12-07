@@ -95,6 +95,8 @@ SPECS: tuple[JobSpec, ...] = (
     JobSpec("d_data", "system D: update and backfill its market history", lambda c: c.desk.data.nightly_time),
     JobSpec("d_plan", "system D: the machine's targets for the next trading day", lambda c: c.desk.machine.plan_time),
     JobSpec("d_trade", "system D: the machine's orders for what drifted", lambda c: c.desk.machine.trade_time),
+    JobSpec("d_record", "system D: the account's closing value and the machine's orders, for the app",
+            lambda c: c.desk.machine.record_time),
     JobSpec("d_helper", "system D: the day-trading helper's live calls (it never trades)", None,
             every=lambda c: 1),
     JobSpec("d_helper_score", "system D: how the helper's calls turned out", lambda c: c.desk.helper.score_time),
@@ -107,7 +109,7 @@ BY_NAME = {spec.name: spec for spec in SPECS}
 # B reuses A's research and does not load market data; C and D have jobs of their own.
 B_ONLY = ("postmortems", "b_signals", "intraday", "fable_shadow", "warn_orders")
 C_ONLY = ("c_watch", "c_warn", "c_rebalance", "c_data", "c_sleeve", "c_plan")
-D_ONLY = ("d_data", "d_plan", "d_trade", "d_helper", "d_helper_score")
+D_ONLY = ("d_data", "d_plan", "d_trade", "d_record", "d_helper", "d_helper_score")
 SYSTEM_JOBS: dict[str, tuple[str, ...]] = {
     "A": tuple(spec.name for spec in SPECS if spec.name not in B_ONLY + C_ONLY + D_ONLY),
     "B": (
@@ -846,6 +848,26 @@ class Jobs:
                 )
             except NotReady as exc:
                 raise JobSkipped(str(exc)) from exc
+
+    def job_d_record(self) -> dict[str, Any]:
+        """After the close: D's account value, SPY and T-bills, and the machine's orders
+        (fills, rejections) into D's own tables, for the app's /d page."""
+        from papertrader.d.history import make_source
+        from papertrader.d.record import NotReady, RecordBroker, record
+
+        if not self.config.desk.machine.enabled:
+            raise JobSkipped("the machine is switched off (desk.machine.enabled)")
+        now = self.now()
+        trading = self.trading_day(new_york_date(now)) is not None
+        try:
+            prices = make_source(self.runtime.settings, self.config.desk)
+        except Exception:  # the value and the orders still count without the comparison
+            prices = None
+        try:
+            return record(self.sessions, self.config.desk, cast(RecordBroker, self.broker()), prices, now,
+                          trading=trading)  # fmt: skip
+        except NotReady as exc:
+            raise JobSkipped(str(exc)) from exc
 
     def _helper(self) -> Any:
         """The helper's market data, on system D's own login (made once)."""

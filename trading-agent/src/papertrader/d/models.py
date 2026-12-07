@@ -139,3 +139,48 @@ class CallReview(DBase):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(String(300))
+
+
+class MachineValue(DBase):
+    """The machine's paper account at one trading day's close, with SPY and the T-bill fund
+    beside it to compare (papertrader.d.record, a daily job after the close)."""
+
+    __tablename__ = "d_machine_values"
+    __table_args__ = (UniqueConstraint("day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    equity: Mapped[float] = mapped_column(Float)
+    cash: Mapped[float | None] = mapped_column(Float)
+    spy: Mapped[float | None] = mapped_column(Float)  # SPY's close, dividends added back
+    tbills: Mapped[float | None] = mapped_column(Float)  # the T-bill fund's close, likewise
+    source: Mapped[str] = mapped_column(
+        String(16)
+    )  # account (read after the close) | history (backfill)
+    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MachineOrder(DBase):
+    """One order the machine placed, or tried to place, kept up to date from Alpaca's order
+    list (papertrader.d.record): fills, prices, and the ones that were refused or expired."""
+
+    __tablename__ = "d_machine_orders"
+    __table_args__ = (UniqueConstraint("key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(
+        String(80)
+    )  # Alpaca's order id, or refused:<plan>:<symbol>:<side>
+    plan_id: Mapped[int | None] = mapped_column(Integer)
+    trade_day: Mapped[date] = mapped_column(Date, index=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    symbol: Mapped[str] = mapped_column(String(16))
+    side: Mapped[str] = mapped_column(String(8))
+    qty: Mapped[float | None] = mapped_column(Float)
+    order_type: Mapped[str] = mapped_column(String(16), default="")
+    limit_price: Mapped[float | None] = mapped_column(Float)
+    filled_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    fill_price: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(24))  # Alpaca's (filled, expired, ...) or refused
+    note: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

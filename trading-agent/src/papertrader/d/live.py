@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from papertrader.config import DeskConfig
+from papertrader.d import record
 from papertrader.d.backtest import calendar
 from papertrader.d.extra import CRYPTO_SCHEMA
 from papertrader.d.lab import Prices
@@ -310,19 +311,29 @@ def trade(
         placed, failed = [], []
         for o in orders_for(plan.targets, held, prices, equity, cfg):
             client_id = f"d-m{plan.id}-{plain(o.symbol)}-{o.side}"
+            slip = cfg.machine.limit_slippage
+            limit = (
+                None
+                if o.crypto
+                else round(o.price * (1 + slip if o.side == "buy" else 1 - slip), 2)
+            )
             try:
-                if o.crypto:
+                if limit is None:
                     sent = broker.submit_crypto(
                         symbol=o.symbol, qty=o.qty, side=o.side, client_order_id=client_id
                     )
                 else:
-                    slip = cfg.machine.limit_slippage
-                    limit = round(o.price * (1 + slip if o.side == "buy" else 1 - slip), 2)
                     sent = broker.submit_limit(symbol=o.symbol, qty=o.qty, side=o.side, limit_price=limit,
                                                client_order_id=client_id)  # fmt: skip
             except BrokerError as exc:
                 failed.append(f"{o.side} {o.symbol}: {exc}")
+                record.refused(
+                    session, plan.id, today, o.symbol, o.side, str(exc), now, qty=o.qty, limit=limit
+                )
                 continue
+            record.placed(
+                session, sent, plan.id, now
+            )  # the app's trade history (papertrader.d.record)
             placed.append(
                 {
                     "symbol": o.symbol,

@@ -75,6 +75,7 @@ def test_d_runs_only_its_data_job_and_the_others_keep_theirs() -> None:
         "d_data",
         "d_plan",
         "d_trade",
+        "d_record",
         "d_helper",
         "d_helper_score",
     ]

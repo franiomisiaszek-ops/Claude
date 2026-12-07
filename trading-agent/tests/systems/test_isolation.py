@@ -70,7 +70,9 @@ def test_the_split_between_shared_and_own_tables() -> None:
         "d_calls",
         "d_data_parts",
         "d_helper_days",
+        "d_machine_orders",
         "d_machine_plans",
+        "d_machine_values",
         "order_warnings",
     }
     assert check_system("b") == "B" and check_system("d") == "D"

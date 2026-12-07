@@ -931,6 +931,9 @@ class DeskMachine(_Strict):
     enabled: bool = True
     plan_time: time = time(21, 30)  # New York, trading days: after the nightly data
     trade_time: time = time(9, 35)  # New York, trading days: the orders
+    record_time: time = time(
+        16, 30
+    )  # New York, trading days: the value and orders for the app (d_record)
     sleeves: tuple[str, ...] = ("vol_gated", "crypto_trend")  # the ones that passed lab v2
     drift_band: Fraction = 0.20  # trade a holding only when it is this far from its target ...
     min_order_usd: float = Field(default=50.0, ge=0)  # ... and by at least this much

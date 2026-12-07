@@ -121,7 +121,7 @@
       tab.querySelectorAll("a.on").forEach(function (a) { a.classList.remove("on"); });
       link.classList.add("on");
     }
-    swap(url.href, { push: true });
+    swap(url.href, { push: true, keepScroll: link.hasAttribute("data-stay") });  // data-stay: switch a range or page in place
   });
 
   document.addEventListener("submit", function (evt) {
@@ -214,19 +214,27 @@
     return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 2.5 ? 2.5 : unit <= 5 ? 5 : 10) * power;
   }
   function sign(value) { return value > 0 ? "+" : value < 0 ? MINUS : ""; }
-  function fmt(value, unit) {
+  function places(x) {  // decimals needed to write x exactly (at most 3)
+    for (var d = 0; d < 3; d++) { if (Math.abs(Math.round(x * Math.pow(10, d)) - x * Math.pow(10, d)) < 1e-6) { return d; } }
+    return 3;
+  }
+  function fmt(value, unit, step) {  // step: the axis' spacing, so that no two labels read the same
     var a = Math.abs(value);
     if (unit === "$") {
-      var text = a >= 10000 ? (a / 1000).toFixed(a >= 100000 ? 0 : 1) + "K" : a.toLocaleString(undefined, { maximumFractionDigits: a < 10 ? 2 : 0 });
+      var k = a >= 100000 ? 0 : 1;
+      if (step && a >= 10000) { k = places(step / 1000); }
+      var text = a >= 10000 ? (a / 1000).toFixed(k) + "K" : a.toLocaleString(undefined, { maximumFractionDigits: a < 10 ? 2 : 0 });
       return (value < 0 ? MINUS : "") + "$" + text;
     }
     if (unit === "%") { return sign(value) + a.toFixed(a < 10 ? 1 : 0) + "%"; }
+    if (unit === "R") { return sign(value) + a.toFixed(step ? places(step) : 1) + "R"; }
     return value.toFixed(2);
   }
   function exact(value, unit) {
     var a = Math.abs(value);
     if (unit === "$") { return (value < 0 ? MINUS : "") + "$" + a.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     if (unit === "%") { return sign(value) + a.toFixed(2) + "%"; }
+    if (unit === "R") { return sign(value) + a.toFixed(2) + "R"; }
     return value.toFixed(3);
   }
   function day(text) { return new Date(text + "T12:00:00"); }
@@ -268,16 +276,16 @@
       var isZero = Math.abs(v) < step / 1000;
       el("line", { x1: m.left, x2: width - m.right, y1: Y(v), y2: Y(v), stroke: isZero && spec.zero ? axis : grid, "stroke-width": 1 }, svg);
       var t = el("text", { x: m.left - 8, y: Y(v) + 4, "text-anchor": "end", fill: muted, "font-size": 12 }, svg);
-      t.textContent = fmt(isZero ? 0 : v, spec.unit);
+      t.textContent = fmt(isZero ? 0 : v, spec.unit, step);
     }
-    var count = Math.max(1, Math.min(4, days.length - 1));
+    var count = Math.max(1, Math.min(width < 420 ? 3 : 4, days.length - 1));  // dates that never overlap on a phone
     for (var i = 0; i <= count; i++) {
       var d = days[Math.round(i / count * (days.length - 1))];
       var lab = el("text", { x: X(d), y: height - 6, "text-anchor": i === 0 ? "start" : i === count ? "end" : "middle", fill: muted, "font-size": 12 }, svg);
       lab.textContent = label(day(d));
     }
     series.forEach(function (s, k) {
-      var benchmark = s.slot === 3;
+      var benchmark = s.dash || s.slot === 3;  // comparisons: thinner and dashed
       var path = s.points.map(function (p, n) { return (n ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1); }).join(" ");
       if (spec.area && series.length === 1) {
         var last = s.points[s.points.length - 1], first = s.points[0], base = Y(Math.max(y0, Math.min(0, y1)));

@@ -25,6 +25,7 @@ from alpaca.trading.enums import OrderClass, OrderSide, QueryOrderStatus, TimeIn
 from alpaca.trading.requests import (
     GetCalendarRequest,
     GetOrdersRequest,
+    GetPortfolioHistoryRequest,
     LimitOrderRequest,
     MarketOrderRequest,
     StopLossRequest,
@@ -317,6 +318,37 @@ class AlpacaPaperBroker:
 
     def cancel(self, order_id: str) -> None:
         self._call("cancel an order", self._client.cancel_order_by_id, order_id)
+
+    # Read-only history, for system D's record (papertrader.d.record).
+
+    def orders_since(self, after: datetime) -> list[BrokerOrder]:
+        """Every order submitted after `after`, whatever its status, oldest first."""
+        from alpaca.common.enums import Sort
+
+        seen: dict[str, BrokerOrder] = {}
+        cursor = after
+        while True:
+            rows = self._call("list orders", self._client.get_orders, GetOrdersRequest(
+                status=QueryOrderStatus.ALL, after=cursor, direction=Sort.ASC, limit=500, nested=True))  # fmt: skip
+            batch = [parse_order(r) for r in rows]
+            seen |= {o.id: o for o in batch}
+            stamps = [o.submitted_at for o in batch if o.submitted_at]
+            if len(batch) < 500 or not stamps or max(stamps) <= cursor:
+                return list(seen.values())
+            cursor = max(stamps)
+
+    def equity_history(self, start: date) -> list[tuple[date, float]]:
+        """The account's value at each day's close since `start` (Alpaca's portfolio history)."""
+        request = GetPortfolioHistoryRequest(timeframe="1D", start=datetime.combine(start, time(0), NEW_YORK),
+                                             end=datetime.now(UTC))  # fmt: skip
+        raw = cast(dict[str, Any], self._call("read the portfolio history",
+                                              self._client.get_portfolio_history, request))  # fmt: skip
+        out = []
+        for stamp, equity in zip(raw.get("timestamp") or [], raw.get("equity") or [], strict=False):
+            value = _float(equity)
+            if value and value > 0:  # days before the account had money come back as 0 or null
+                out.append((datetime.fromtimestamp(int(stamp), NEW_YORK).date(), value))
+        return out
 
     def submit_crypto(
         self, *, symbol: str, qty: float, side: str, client_order_id: str
