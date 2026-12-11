@@ -626,11 +626,14 @@ TAKE_MARK = "\U0001f7e2" * 3
 
 
 def stands_out(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None) -> bool:
-    """Claude said take, and the call can be copied on Avanza: a buy (an ISK cannot short)
-    with at least one whole share and known odds, so the message carries the Avanza steps."""
+    """Claude said take, the call can be copied on Avanza (a buy, since an ISK cannot short,
+    with at least one whole share and known odds, so the message carries the Avanza steps),
+    and the backtest's average is still positive after Avanza's costs (the message's
+    "so about +x.xxR a trade")."""
     if review is None or review.verdict != "take" or call.odds.get("grade") == "UNKNOWN":
         return False
-    return bool(avanza_steps(call, cfg))
+    after_costs = call.odds.get("avanza_r")
+    return after_costs is not None and after_costs > 0 and bool(avanza_steps(call, cfg))
 
 
 def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:

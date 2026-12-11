@@ -118,11 +118,12 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
   [D] 🟢🟢🟢 TAKE IT ON AVANZA: 12 NVDA (Claude says take, high confidence) 🟢🟢🟢
   ```
 
-  That needs both: Claude said **take**, and the call can be copied on Avanza (a buy, since
+  That needs all three: Claude said **take**; the call can be copied on Avanza (a buy, since
   an ISK cannot short; at least one whole share within the risk; known backtest odds, so the
-  message carries the Avanza steps). Every other call looks as before. The circles say what
-  Claude thinks, not that the trade is proven: "How sure" and the Avanza line (the result
-  after Avanza's costs) still apply.
+  message carries the Avanza steps); and the backtest's average is **still positive after
+  Avanza's courtage and exchange costs** (the message's "so about +x.xxR a trade"). Every
+  other call looks as before. The circles are not a proven edge: Claude's opinion is judged
+  only live, and "How sure" still says how far the backtest can be trusted.
 - **Not tested on the past, on purpose**: a language model remembers the market it was
   trained on, so a backtest of it would be meaningless (D_RESEARCH.md, fact 7). It is judged
   only forward: the app compares the calls Claude said to take with those it said to skip.

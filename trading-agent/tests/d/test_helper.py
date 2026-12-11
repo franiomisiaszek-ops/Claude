@@ -210,7 +210,10 @@ def test_how_to_copy_a_call_on_avanza() -> None:
 
 def test_a_call_claude_says_to_take_on_avanza_stands_out() -> None:
     cfg = DeskConfig()
-    known = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 0.2, 0.25, 0.1, -0.2, 0.1, 2.0, False, "f")
+    # 2 shares of a $100 stock with a $2 stop cost 0.75R on Avanza (see the size test above):
+    # +1.00R a trade in the backtest is +0.25R after that, +0.20R is -0.55R.
+    known = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 1.0, 1.1, 0.9, -0.2, 0.9, 3.0, True, "f")
+    thin = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 0.2, 0.25, 0.1, -0.2, 0.1, 2.0, False, "f")
 
     def make(side: int = 1, stop: float = 98.0, odds: Odds | None = known) -> DayCall:
         sig = {"symbol": "X", "setup": "gap_go", "m": 10, "side": side, "entry": "next",
@@ -224,6 +227,7 @@ def test_a_call_claude_says_to_take_on_avanza_stands_out() -> None:
         "take", "m", confidence="high", news="supports", why="Holds VWAP.", risk="A fade."
     )
     text = call_text(make(), cfg, take)
+    assert "so about +0.25R a trade" in text
     first = text.split("\n")[0]
     assert (
         first
@@ -240,6 +244,7 @@ def test_a_call_claude_says_to_take_on_avanza_stands_out() -> None:
         call_text(make(side=-1, stop=102.0), cfg, take),  # a short: not possible in an ISK
         call_text(make(stop=60.0), cfg, take),  # no whole share fits the risk
         call_text(make(odds=None), cfg, take),  # no backtest odds: no Avanza steps
+        call_text(make(odds=thin), cfg, take),  # -0.55R a trade after Avanza's costs
     ):
         assert TAKE_MARK not in plain and plain.startswith("CALL ")
     assert TAKE_MARK.count("\U0001f7e2") == 3
