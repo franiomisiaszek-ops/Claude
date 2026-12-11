@@ -620,6 +620,19 @@ def exit_messages(taken: Sequence[DayCall], bars: dict[str, Bars], cfg: DeskConf
     return out
 
 
+# Three green circles: the one kind of call message meant to catch the eye on the phone.
+# No other message uses an emoji, so it shows at a glance in the notification.
+TAKE_MARK = "\U0001f7e2" * 3
+
+
+def stands_out(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None) -> bool:
+    """Claude said take, and the call can be copied on Avanza: a buy (an ISK cannot short)
+    with at least one whole share and known odds, so the message carries the Avanza steps."""
+    if review is None or review.verdict != "take" or call.odds.get("grade") == "UNKNOWN":
+        return False
+    return bool(avanza_steps(call, cfg))
+
+
 def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:
     d, o, sig = describe(call, cfg), call.odds, call.signal
     side = int(sig["side"])
@@ -661,6 +674,10 @@ def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | Non
     second = opinion_line(review)
     if second:
         lines.append(second)
+    if review is not None and stands_out(call, cfg, review):
+        sure = f", {review.confidence} confidence" if review.confidence else ""
+        lines.insert(0, f"{TAKE_MARK} TAKE IT ON AVANZA: {_shares(call)} {call.symbol} "
+                        f"(Claude says take{sure}) {TAKE_MARK}")  # fmt: skip
     return "\n".join(lines)
 
 
@@ -920,6 +937,7 @@ def _record(calls: Sequence[DayCall]) -> dict[str, Any]:
 
 
 __all__ = [
-    "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text", "choose", "describe",
-    "exit_messages", "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for", "wilson",
+    "TAKE_MARK", "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text",
+    "choose", "describe", "exit_messages", "how_sure", "load_odds", "record", "records", "run_minute", "score_day",
+    "size_for", "stands_out", "wilson",
 ]  # fmt: skip

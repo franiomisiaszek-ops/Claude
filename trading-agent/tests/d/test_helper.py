@@ -18,6 +18,7 @@ from papertrader.d.backtest import TRADE_SCHEMA, plan_of, trade_minutes, window_
 from papertrader.d.exits import Bars, simulate
 from papertrader.d.features import session
 from papertrader.d.helper import (
+    TAKE_MARK,
     NotReady,
     Odds,
     avanza_steps,
@@ -205,6 +206,43 @@ def test_how_to_copy_a_call_on_avanza() -> None:
                           shares_at=101.0), cfg)  # fmt: skip
     assert "only if it trades there by 12:00" in text and "out by 15:58" in text
     assert "On Avanza (your time):\n1. Stop loss order to BUY" in text and "\n4. By 21:58" in text
+
+
+def test_a_call_claude_says_to_take_on_avanza_stands_out() -> None:
+    cfg = DeskConfig()
+    known = Odds("gap_go", 1, 100, 0.6, 0.52, 0.68, 0.2, 0.25, 0.1, -0.2, 0.1, 2.0, False, "f")
+
+    def make(side: int = 1, stop: float = 98.0, odds: Odds | None = known) -> DayCall:
+        sig = {"symbol": "X", "setup": "gap_go", "m": 10, "side": side, "entry": "next",
+               "level": None, "stop": stop, "stop_atr": None, "target": None, "target_r": 2.0,
+               "profile": "PRO", "end_m": 388, "ref": 100.0}  # fmt: skip
+        size = size_for(100.0, stop, cfg)
+        return DayCall(day=DAY, symbol="X", setup="gap_go", signal=sig, atr=1.0, adv=5e8,
+                       odds={**how_sure(odds, side, size), "size": size})  # fmt: skip
+
+    take = Opinion(
+        "take", "m", confidence="high", news="supports", why="Holds VWAP.", risk="A fade."
+    )
+    text = call_text(make(), cfg, take)
+    first = text.split("\n")[0]
+    assert (
+        first
+        == f"{TAKE_MARK} TAKE IT ON AVANZA: 2 X (Claude says take, high confidence) {TAKE_MARK}"
+    )
+    assert (
+        text.split("\n")[1].startswith("CALL ") and "AI second opinion" in text
+    )  # the rest as before
+    skip = Opinion("skip", "m", confidence="high", why="Fading.", risk="A squeeze.")
+    for plain in (
+        call_text(make(), cfg, skip),  # Claude said skip
+        call_text(make(), cfg, Opinion("none", "m", error="timeout")),  # no answer
+        call_text(make(), cfg),  # no review at all
+        call_text(make(side=-1, stop=102.0), cfg, take),  # a short: not possible in an ISK
+        call_text(make(stop=60.0), cfg, take),  # no whole share fits the risk
+        call_text(make(odds=None), cfg, take),  # no backtest odds: no Avanza steps
+    ):
+        assert TAKE_MARK not in plain and plain.startswith("CALL ")
+    assert TAKE_MARK.count("\U0001f7e2") == 3
 
 
 # --------------------------------------------------------------------------- live

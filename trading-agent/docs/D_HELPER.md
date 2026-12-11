@@ -111,6 +111,18 @@ AI second opinion (judged live, not tested): SKIP, medium confidence. News again
 It is fading under VWAP after pricing an offering. Risk: a squeeze above the morning high.
 ```
 
+- **The calls to look at first** start with three green circles, the only emoji in any
+  message, so they show at a glance on the phone's lock screen:
+
+  ```
+  [D] 🟢🟢🟢 TAKE IT ON AVANZA: 12 NVDA (Claude says take, high confidence) 🟢🟢🟢
+  ```
+
+  That needs both: Claude said **take**, and the call can be copied on Avanza (a buy, since
+  an ISK cannot short; at least one whole share within the risk; known backtest odds, so the
+  message carries the Avanza steps). Every other call looks as before. The circles say what
+  Claude thinks, not that the trade is proven: "How sure" and the Avanza line (the result
+  after Avanza's costs) still apply.
 - **Not tested on the past, on purpose**: a language model remembers the market it was
   trained on, so a backtest of it would be meaningless (D_RESEARCH.md, fact 7). It is judged
   only forward: the app compares the calls Claude said to take with those it said to skip.
