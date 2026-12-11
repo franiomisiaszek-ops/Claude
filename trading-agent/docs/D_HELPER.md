@@ -156,6 +156,8 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
 - The app: **System D > Day helper** (`/day`, the System D tab): today's calls, the live record per setup,
   the stocks in play, and every setup's odds.
 - `docker compose exec app-d papertrader d odds`: the odds table in the terminal.
+- `docker compose exec app-d papertrader d summary`: D's live record in plain text (the machine
+  against SPY, its orders, the helper's record, Claude's take against skip, data and jobs).
 
 ## Settings (`desk.helper` in `config/d.yaml`)
 

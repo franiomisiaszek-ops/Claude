@@ -2024,6 +2024,19 @@ def d_machine(
         typer.echo(line)
 
 
+@d_app.command("summary")
+def d_summary() -> None:
+    """D's live record in plain text: the machine against SPY, its orders, the helper's calls
+    (Claude's take against skip), the data plant and the jobs. What the app's /d page shows."""
+    from papertrader.d.summary import summary_text
+    from papertrader.db.types import utcnow
+    from papertrader.hub import SystemView
+
+    runtime = _system_d()
+    view = SystemView("D", runtime.config, runtime.engine, runtime.session_factory)
+    typer.echo(summary_text(view, utcnow()))
+
+
 @d_app.command("odds")
 def d_odds() -> None:
     """How sure the day-trading helper is of each setup: the backtest's odds it shows with every call."""

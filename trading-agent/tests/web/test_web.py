@@ -779,6 +779,35 @@ def test_system_d_has_a_section_of_its_own(engine: Engine, database_url: str, tm
         d_engine.dispose()
 
 
+def test_d_summary_prints_the_live_record_as_text(engine: Engine, database_url: str) -> None:
+    """`papertrader d summary`: the /d page's numbers as plain text, for a weekly look."""
+    from papertrader.d.models import CallReview, DayCall
+    from papertrader.d.summary import summary_text
+    from papertrader.hub import SystemView
+
+    d_engine = seed_d(database_url)
+    try:
+        sessions = make_session_factory(d_engine)
+        with sessions() as db:
+            ids = list(db.scalars(select(DayCall.id).order_by(DayCall.day)))
+            db.add_all([CallReview(call_id=i, model="m", verdict="take" if k < 4 else "skip")
+                        for k, i in enumerate(ids)])  # fmt: skip
+            db.commit()
+        text = summary_text(SystemView("D", shipped_config(), d_engine, sessions), NOW)
+        assert "System D on 2026-11-16" in text
+        assert "vs SPY" in text and "deepest fall" in text and "live: $100,250" in text
+        assert "latest plan 2026-11-16 (done)" in text and "crypto_trend" in text
+        assert "orders: 60 in all" in text and "insufficient buying power" in text
+        assert "every scored call: 8 calls, won 50%, average +0.10R, total +0.8R" in text
+        assert "Claude said take: 4 calls, won 50%, average -0.10R" in text
+        assert "Claude said skip: 4 calls, won 50%, average +0.30R" in text
+        assert "minute: 1 parts, 1 failed" in text
+        assert "Nightly data: failed" in text and "subscription does not permit" in text
+        assert database_url not in text
+    finally:
+        d_engine.dispose()
+
+
 def test_system_d_shows_its_value_over_time_and_every_order(engine: Engine, database_url: str, tmp_path: Path) -> None:  # fmt: skip
     d_engine = seed_d(database_url)
     try:
