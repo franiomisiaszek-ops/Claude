@@ -99,8 +99,9 @@ idea N" or "drop idea N").
    which cannot reach the PC.
    - End the message with the line to paste, alone in a code block so it copies with one
      tap: "In C:\Users\frani\Documents\Claude\trading-agent, run schtasks /run /tn
-     pt-update, wait 3 minutes, then show docker compose ps and docker compose exec app-d
-     papertrader d summary. Change nothing and run nothing else."
+     pt-update, wait 3 minutes, then show git log -1 --oneline, docker compose ps and docker
+     compose exec app-d papertrader d summary, each output exactly as printed. Change nothing
+     and run nothing else."
    - Right after, send a push notification saying a PC step is waiting, in one line.
    - If it is trading hours, do neither now: schedule a `send_later` reminder to this session
      for the next allowed time (23:35, or 09:00 at weekends), and send both then.
