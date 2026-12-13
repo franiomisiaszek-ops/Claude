@@ -30,8 +30,8 @@ Skip buttons for every order come with the Telegram upgrade (phase X6).
 ## System D's value chart and trade history
 
 **Where the numbers come from.** A daily job, `d_record` (16:30 New York, trading days,
-`desk.machine.record_time`), copies them from D's own Alpaca paper login into two tables
-of D's own, and the page reads only those:
+`desk.machine.record_time`), copies them from D's own Alpaca paper login into tables of D's
+own, and the page reads only those:
 
 * `d_machine_values`: the account's value after each close, read from the account; SPY's
   and the T-bill fund's (`desk.machine.cash_fund`, SGOV) daily closes with dividends added
@@ -43,6 +43,12 @@ of D's own, and the page reads only those:
   canceled, rejected). The machine also writes each order there the moment it places it,
   including the ones Alpaca refused (status `refused`, with Alpaca's reason); orders
   refused before this existed are read back from the plans' notes.
+* `d_machine_payouts`: the T-bill fund's payouts, which Alpaca's paper account never pays.
+  The job compares the fund's closes with and without payouts added back; on an ex-date the
+  difference is the payout per share, credited for the shares the machine held at the close
+  before it (from its filled orders). The page shows D's return with them added back (each
+  kept in the fund from its ex-date) next to the raw return: that is the fair comparison,
+  since SPY's and T-bills' closes include their payouts.
 
 **Why a table of our own, not Alpaca's history at each page view.** The web app holds no
 Alpaca keys and makes no outside calls (see Security), so the page stays fast and keeps

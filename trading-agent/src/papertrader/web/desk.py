@@ -16,10 +16,11 @@ from papertrader.d.models import (
     DataPart,
     DayCall,
     MachineOrder,
+    MachinePayout,
     MachinePlan,
     MachineValue,
 )
-from papertrader.d.record import machine_start
+from papertrader.d.record import machine_start, with_payouts
 from papertrader.db.models import JobRun
 from papertrader.ingest.timeutil import NEW_YORK, new_york_date
 from papertrader.scheduler.jobs import BY_NAME, specs_for
@@ -127,6 +128,14 @@ def progress(db: Any, today: date, span: str) -> dict[str, Any] | None:
             "vs_spy": total - spy if spy is not None else None,
             "tbills": last.tbills / first.tbills - 1 if first.tbills and last.tbills else None,
             "drawdown": drawdown([r.equity for r in series])}  # fmt: skip
+    paid = list(db.scalars(select(MachinePayout).where(MachinePayout.day > first.day)
+                           .order_by(MachinePayout.day)).all())  # fmt: skip
+    if paid:
+        values = with_payouts(series, paid)
+        whole = values[-1] / values[0] - 1
+        out["paid"] = {"total": whole, "vs_spy": whole - spy if spy is not None else None,
+                       "vs_tbills": whole - out["tbills"] if out["tbills"] is not None else None,
+                       "value": values[-1], "count": len(paid), "amount": sum(p.amount for p in paid)}  # fmt: skip
     days = RANGES.get(span, RANGES["all"])[1]
     shown = series
     if days is not None:

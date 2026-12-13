@@ -19,11 +19,13 @@ from papertrader.d.exits import Bars, simulate
 from papertrader.d.features import session
 from papertrader.d.helper import (
     TAKE_MARK,
+    CircleTest,
     NotReady,
     Odds,
     avanza_steps,
     call_text,
     choose,
+    circle_test,
     how_sure,
     load_odds,
     record,
@@ -35,7 +37,7 @@ from papertrader.d.helper import (
     today_context,
     wilson,
 )
-from papertrader.d.models import CallHold, CallReview, DayCall, DBase, HelperDay
+from papertrader.d.models import CallHold, CallReview, CircleCall, DayCall, DBase, HelperDay
 from papertrader.d.review import Opinion
 from papertrader.d.rules import Hold
 from papertrader.d.store import Store
@@ -248,6 +250,108 @@ def test_a_call_claude_says_to_take_on_avanza_stands_out() -> None:
     ):
         assert TAKE_MARK not in plain and plain.startswith("CALL ")
     assert TAKE_MARK.count("\U0001f7e2") == 3
+    running = CircleTest("running", 12, 60, -0.08, -0.6)
+    text = call_text(make(), cfg, take, running)
+    assert text.split("\n")[0].startswith(TAKE_MARK) and text.split("\n")[1] == (
+        "Not proven yet: 12 of 60 green-circle calls scored, -0.08R a call after Avanza's costs "
+        "(t -0.6; it needs 2)."
+    )
+    passed = CircleTest("passed", 60, 60, 0.21, 2.4, date(2027, 6, 3))
+    assert "passed their test on 03 Jun 2027: 60 calls, +0.21R" in call_text(
+        make(), cfg, take, passed
+    )
+    failed = CircleTest("failed", 60, 60, -0.3, -2.0, date(2027, 6, 3))
+    after = call_text(make(), cfg, take, failed)  # the circles stop; the call and Claude stay
+    assert TAKE_MARK not in after and after.startswith("CALL ") and "AI second opinion" in after
+    assert "no longer shown" in failed.line()
+
+
+def circle_calls(sessions: sessionmaker[Session], results: Sequence[float], per_day: int = 3,
+                 **extra: object) -> None:  # fmt: skip
+    """Scored circle calls with these results after Avanza's costs, `per_day` a day."""
+    with sessions() as db:
+        for k, r in enumerate(results):
+            day = date(2027, 1, 4) + timedelta(days=k // per_day)
+            call = DayCall(day=day, symbol=f"S{k}", setup="gap_go", signal={}, atr=1.0, odds={},
+                           alerted=True, status="scored", outcome={"r": r + 0.3, "avanza_r": r, **extra})  # fmt: skip
+            db.add(call)
+            db.flush()
+            db.add(CircleCall(call_id=call.id, day=day, expected_r=0.1))
+        db.commit()
+
+
+def test_the_green_circles_test_runs_to_60_then_decides(sessions: sessionmaker[Session]) -> None:
+    assert circle_test_of(sessions).state == "running" and circle_test_of(sessions).n == 0
+    with sessions() as db:  # calls without the circles, or that never filled, do not count
+        db.add(DayCall(day=DAY, symbol="Z", setup="gap_go", signal={}, atr=1.0, odds={}, alerted=True,
+                       status="scored", outcome={"r": 5.0, "avanza_r": 5.0}))  # fmt: skip
+        unfilled = DayCall(day=DAY, symbol="Y", setup="gap_go", signal={}, atr=1.0, odds={}, alerted=True,
+                           status="no_fill")  # fmt: skip
+        db.add(unfilled)
+        db.flush()
+        db.add(CircleCall(call_id=unfilled.id, day=DAY))
+        db.commit()
+    circle_calls(sessions, [0.5, -0.3] * 29 + [0.5])  # 59: not yet
+    test = circle_test_of(sessions)
+    assert (test.state, test.n, test.needed) == ("running", 59, 60) and test.mean == pytest.approx(
+        0.1 + 0.4 / 59
+    )
+
+
+@pytest.mark.parametrize(
+    ("results", "state", "n", "decided"),
+    [
+        ([-0.1] * 60, "failed", 60, date(2027, 1, 23)),  # at or below 0R at 60
+        ([0.0] * 60, "failed", 60, date(2027, 1, 23)),
+        ([0.4, 0.3, 0.5] * 20, "passed", 60, date(2027, 1, 23)),  # clearly above 0R at 60
+        (
+            [0.5, 0.3, 0.2, -0.4, -0.3, -0.2] * 10,
+            "running",
+            60,
+            None,
+        ),  # above 0R but unclear: on to 120
+        (
+            [0.5, 0.3, 0.2, -0.4, -0.3, -0.2] * 20,
+            "failed",
+            120,
+            date(2027, 2, 12),
+        ),  # still unclear at 120
+        (
+            [0.5, 0.3, 0.2, -0.4, -0.3, -0.2] * 10 + [0.4, 0.3, 0.5] * 20,
+            "passed",
+            120,
+            date(2027, 2, 12),
+        ),
+        ([-0.1] * 60 + [2.0] * 60, "failed", 60, date(2027, 1, 23)),  # later calls change nothing
+    ],
+)
+def test_the_green_circles_test_decides_by_the_written_rule(
+    sessions: sessionmaker[Session], results: list[float], state: str, n: int, decided: date | None
+) -> None:
+    circle_calls(sessions, results)
+    test = circle_test_of(sessions)
+    assert (test.state, test.n, test.decided) == (state, n, decided)
+    if state == "running":
+        assert test.needed == 120 and test.t is not None and 0 < test.t < 2
+    if state == "passed":
+        assert test.mean is not None and test.mean > 0 and test.t is not None and test.t >= 2
+
+
+def test_the_days_are_the_bets(sessions: sessionmaker[Session]) -> None:
+    # 60 calls on 2 days: every call positive, but two days are too few to be sure of much
+    circle_calls(sessions, [0.9] * 30 + [0.1] * 30, per_day=30)
+    test = circle_test_of(sessions)
+    assert (
+        test.mean == pytest.approx(0.5)
+        and test.t is not None
+        and test.t < 2
+        and test.state == "running"
+    )
+
+
+def circle_test_of(sessions: sessionmaker[Session]) -> CircleTest:
+    with sessions() as db:
+        return circle_test(db)
 
 
 # --------------------------------------------------------------------------- live
@@ -381,6 +485,10 @@ def test_rules_and_the_second_opinion(store: Store, sessions: sessionmaker[Sessi
     assert notes and all(
         "AI second opinion" in n.text and "TAKE, high confidence" in n.text for n in notes
     )
+    with sessions() as db:  # every call sent with the circles is counted for their test
+        circled = db.scalars(select(CircleCall)).all()
+    assert len(circled) == sum(TAKE_MARK in n.text for n in notes)
+    assert all("Not proven yet: 0 of 60" in n.text for n in notes if TAKE_MARK in n.text)
 
     def news_day(day: date, m: int, rules: object) -> Hold:
         return Hold("calendar", "inflation (CPI) day: no calls before 10:00")
@@ -402,3 +510,46 @@ def test_rules_and_the_second_opinion(store: Store, sessions: sessionmaker[Sessi
         assert split["held"]["n"] == len(scored & set(holds)) == split["by_rule"]["calendar"]["n"]
         message = db.scalars(select(m.Notification).where(m.Notification.dedup_key == f"d-helper-day:{DAY}")).one()  # fmt: skip
         assert "held back" in message.text and "Claude's second opinion so far" in message.text
+
+
+def test_sent_circle_calls_are_counted_until_the_test_fails(
+    store: Store, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, feed, second = every_setup(), Feed(store), Second()
+    monkeypatch.setattr(H, "stands_out", lambda *args: True)  # every sent call qualifies
+    run_minute(sessions, store, cfg, feed, at_new_york(DAY, time(10, 0)), DAY, CLOSE, second)
+    with sessions() as db:
+        notes = db.scalars(select(m.Notification)).all()
+        circled = db.scalars(select(CircleCall)).all()
+        sent = db.scalars(select(DayCall).where(DayCall.alerted)).all()
+    assert notes and len(circled) == len(sent) == len(notes)
+    assert {c.call_id for c in circled} == {c.id for c in sent}
+    assert all(n.text.startswith(TAKE_MARK) and "Not proven yet: 0 of 60" in n.text for n in notes)
+    score_day(sessions, cfg, feed, DAY, CLOSE)
+    with sessions() as db:
+        test = circle_test(db)
+        day_note = db.scalars(select(m.Notification).where(m.Notification.dedup_key == f"d-helper-day:{DAY}")).one()  # fmt: skip
+    assert (f"Not proven yet: {test.n} of 60" in day_note.text) == (test.n > 0)
+
+
+def test_no_circles_once_their_test_failed(
+    store: Store, sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    circle_calls(sessions, [-0.2] * 60)  # failed at the first look
+    monkeypatch.setattr(H, "stands_out", lambda *args: True)
+    before = circle_test_of(sessions)
+    assert before.state == "failed"
+    run_minute(
+        sessions,
+        store,
+        every_setup(),
+        Feed(store),
+        at_new_york(DAY, time(10, 0)),
+        DAY,
+        CLOSE,
+        Second(),
+    )
+    with sessions() as db:
+        notes = db.scalars(select(m.Notification)).all()
+        assert notes and not any(TAKE_MARK in n.text for n in notes)  # the calls still go out
+        assert len(db.scalars(select(CircleCall)).all()) == 60  # and no longer count

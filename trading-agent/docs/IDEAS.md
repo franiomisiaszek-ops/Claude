@@ -20,6 +20,17 @@ Each idea uses this format:
 
 ## Open
 
+None open.
+
+The 13 Dec run also looked at, and did not write down: shadow-scoring a "news gap, open to close" trade
+(its support is D2's random twins on 2016-2024, already-used data, and as a long-only day
+trade it cannot pay Avanza's ~1%); an LLM-ranked stock portfolio (live evidence is under a
+year and mixed, and it would need a new budget).
+
+## Done
+
+Built on 2026-12-13 ("do ideas 1 and 2"); live from the next update on the PC.
+
 ### 1. Credit the T-bill fund's payouts to the machine's paper record (D, data; week of 2026-12-13)
 - What: `d_record` adds, next to the account's value, an "as if paid" value: for each SGOV
   (`desk.machine.cash_fund`) ex-date, the shares the paper account held at the close before it
@@ -94,14 +105,6 @@ Each idea uses this format:
   (drop the circles on a fail; Claude's opinion stays on). Count only calls sent from the
   build date; tests for the counting, the day-grouped t and each outcome.
 
-Looked at and not written down this week: shadow-scoring a "news gap, open to close" trade
-(its support is D2's random twins on 2016-2024, already-used data, and as a long-only day
-trade it cannot pay Avanza's ~1%); an LLM-ranked stock portfolio (live evidence is under a
-year and mixed, and it would need a new budget).
-
-## Done
-
-None yet.
 
 ## Parked
 

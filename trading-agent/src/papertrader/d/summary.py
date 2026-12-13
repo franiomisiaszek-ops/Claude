@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from papertrader.d.helper import records
+from papertrader.d.helper import circle_test, records
 from papertrader.web.desk import desk_overview
 
 RECENT_ORDERS = 10
@@ -31,6 +31,7 @@ def summary_text(view: Any, now: datetime) -> str:
     o = desk_overview(view, now)
     with view.sessions() as db:
         split = records(db)
+        circles = circle_test(db)
     out = [f"System D on {o['today']} (New York)"]
 
     v = o["value"]
@@ -44,6 +45,13 @@ def summary_text(view: Any, now: datetime) -> str:
                    f"SPY {_pct(v['spy'])}, vs SPY {_pct(v['vs_spy'])}, T-bills {_pct(v['tbills'])}, "
                    f"deepest fall {v['drawdown']:.1%}")  # fmt: skip
         out.append(f"  value ${v['value']:,.0f}")
+        paid = v.get("paid")
+        if paid:
+            out.append(f"  with the T-bill fund's {paid['count']} payouts added back (${paid['amount']:,.0f} the paper "
+                       f"account never received): {_pct(paid['total'])}, vs SPY {_pct(paid['vs_spy'])}, "
+                       f"vs T-bills {_pct(paid['vs_tbills'])}")  # fmt: skip
+        else:
+            out.append("  T-bill fund payouts added back: none yet")
     acc = o["account"]
     if acc:
         out.append(f"  live: ${acc['equity']:,.0f}, today {_pct(acc['day'])}"
@@ -78,6 +86,7 @@ def summary_text(view: Any, now: datetime) -> str:
         out.append(f"    {rule}: {_rec(rec)}")
     out.append(f"  Claude said take: {_rec(split['take'])}")
     out.append(f"  Claude said skip: {_rec(split['skip'])}")
+    out.append(f"  green circles: {circles.line()}")
 
     fetched = o["data_at"].strftime("%a %d %b %H:%M") if o["data_at"] else "-"
     out.append(f"\nData plant (newest fetch {fetched}; {o['data_failed']} parts failed)")

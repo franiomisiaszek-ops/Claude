@@ -779,9 +779,9 @@ def test_system_d_has_a_section_of_its_own(engine: Engine, database_url: str, tm
         d_engine.dispose()
 
 
-def test_d_summary_prints_the_live_record_as_text(engine: Engine, database_url: str) -> None:
+def test_d_summary_prints_the_live_record_as_text(engine: Engine, database_url: str, tmp_path: Path) -> None:  # fmt: skip
     """`papertrader d summary`: the /d page's numbers as plain text, for a weekly look."""
-    from papertrader.d.models import CallReview, DayCall
+    from papertrader.d.models import CallReview, DayCall, MachinePayout
     from papertrader.d.summary import summary_text
     from papertrader.hub import SystemView
 
@@ -793,8 +793,24 @@ def test_d_summary_prints_the_live_record_as_text(engine: Engine, database_url: 
             db.add_all([CallReview(call_id=i, model="m", verdict="take" if k < 4 else "skip")
                         for k, i in enumerate(ids)])  # fmt: skip
             db.commit()
-        text = summary_text(SystemView("D", shipped_config(), d_engine, sessions), NOW)
+        view = SystemView("D", shipped_config(), d_engine, sessions)
+        assert "T-bill fund payouts added back: none yet" in summary_text(view, NOW)
+        with sessions() as db:  # a payout the paper account never received, mid-way
+            db.add(MachinePayout(day=D_START + timedelta(days=30), symbol="SGOV", per_share=0.35,
+                                 shares=600.0, amount=210.0))  # fmt: skip
+            db.commit()
+        text = summary_text(view, NOW)
         assert "System D on 2026-11-16" in text
+        assert (
+            "with the T-bill fund's 1 payouts added back ($210 the paper account never received)"
+            in text
+        )
+        assert "green circles: Not proven yet: 0 of 60 green-circle calls scored." in text
+        client = make_client(database_url, tmp_path)
+        log_in(client)
+        page = client.get("/d").text
+        assert "1 payouts added back ($210 that Alpaca" in page and "fair comparison" in page
+        assert "Not proven yet: 0 of 60" in client.get("/day").text
         assert "vs SPY" in text and "deepest fall" in text and "live: $100,250" in text
         assert "latest plan 2026-11-16 (done)" in text and "crypto_trend" in text
         assert "orders: 60 in all" in text and "insufficient buying power" in text

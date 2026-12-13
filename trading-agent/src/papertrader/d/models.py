@@ -184,3 +184,37 @@ class MachineOrder(DBase):
     status: Mapped[str] = mapped_column(String(24))  # Alpaca's (filled, expired, ...) or refused
     note: Mapped[str | None] = mapped_column(String(300))
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MachinePayout(DBase):
+    """A payout of the T-bill fund that D's paper account never received (Alpaca's paper
+    accounts pay no distributions): the shares the machine held at the close before the
+    ex-date times the payout per share (papertrader.d.record). The app and `d summary` show
+    the machine's value with these added back next to the raw value, so the machine is judged
+    on the same basis as SPY and T-bills, whose closes have their payouts added back."""
+
+    __tablename__ = "d_machine_payouts"
+    __table_args__ = (UniqueConstraint("day", "symbol"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date, index=True)  # the ex-date
+    symbol: Mapped[str] = mapped_column(String(16))
+    per_share: Mapped[float] = mapped_column(Float)
+    shares: Mapped[float] = mapped_column(Float)  # held at the close before the ex-date
+    amount: Mapped[float] = mapped_column(Float)  # per_share * shares, in dollars
+    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class CircleCall(DBase):
+    """A helper call sent with the three green circles, counted for their pre-registered
+    test (papertrader.d.helper.circle_test, docs/D_HELPER.md): its result after Avanza's
+    costs comes from the call's own score."""
+
+    __tablename__ = "d_circle_calls"
+    __table_args__ = (UniqueConstraint("call_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    call_id: Mapped[int] = mapped_column(ForeignKey("d_calls.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    expected_r: Mapped[float | None] = mapped_column(Float)  # the backtest's, after Avanza
+    sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -11,7 +11,8 @@
 
 Paper only. Two known differences from the backtest: coins are traded once a trading day
 at 09:35 New York (the backtest acted on each 00:00 UTC close, weekends included), and
-Alpaca's paper account does not pay the T-bill fund's distributions.
+Alpaca's paper account does not pay the T-bill fund's distributions (the daily record
+credits them separately, papertrader.d.record).
 """
 
 from __future__ import annotations

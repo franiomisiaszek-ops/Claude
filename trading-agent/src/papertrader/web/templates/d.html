@@ -43,9 +43,10 @@
     <div class="stat"><div class="label">Biggest drop</div><div class="value {{ 'down' if v.drawdown < -0.00005 else '' }}">{{ v.drawdown|pct(2) }}</div></div>
     <div class="stat"><div class="label">Days since start</div><div class="value">{{ v.days }}</div></div>
   </div>
+  {% if v.paid %}<p class="small">With {{ mc.cash_fund }}'s {{ v.paid.count }} payouts added back ({{ v.paid.amount|money(0) }} that Alpaca's paper account never pays): <b class="{{ v.paid.total|cls }}">{{ v.paid.total|pct(2) }}</b>, vs SPY <span class="{{ v.paid.vs_spy|cls }}">{{ v.paid.vs_spy|pct(2) }}</span>, vs T-bills <span class="{{ v.paid.vs_tbills|cls }}">{{ v.paid.vs_tbills|pct(2) }}</span>. This is the fair comparison: SPY and T-bills have their payouts included.</p>{% endif %}
   <div class="seg ranges" role="group" aria-label="Chart range">{% for key, name in v.ranges %}<a href="/d?range={{ key }}{{ '&page=%d'|format(t.page) if t.page > 1 }}" data-stay class="{{ 'on' if key == v.span else '' }}"{% if key == v.span %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</div>
   {{ ui.chart(v.lines, '$', "D's value, SPY and T-bills from the same start", zero=false, slots={'D': 'up' if v.up else 'down', 'T-bills': 'tb'}, dashed=['T-bills']) }}
-  <p class="small muted">The machine's first trade was on {{ v.start.strftime('%d %b %Y') }}; the line starts at the close before it, one point per trading day. SPY and T-bills ({{ mc.cash_fund }}, dividends included) start at D's value on the chart's first day. vs SPY: D's return minus SPY's. Biggest drop: the deepest fall from a peak. Paper money, and Alpaca's paper account pays no dividends on D's own T-bill fund.</p>
+  <p class="small muted">The machine's first trade was on {{ v.start.strftime('%d %b %Y') }}; the line starts at the close before it, one point per trading day. SPY and T-bills ({{ mc.cash_fund }}, dividends included) start at D's value on the chart's first day. vs SPY: D's return minus SPY's. Biggest drop: the deepest fall from a peak. Paper money, and Alpaca's paper account pays no dividends on D's own T-bill fund: the line above adds them back.</p>
   {% endif %}
 </section>
 

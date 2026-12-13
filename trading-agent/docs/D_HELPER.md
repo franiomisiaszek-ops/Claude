@@ -124,6 +124,22 @@ It is fading under VWAP after pricing an offering. Risk: a squeeze above the mor
   Avanza's courtage and exchange costs** (the message's "so about +x.xxR a trade"). Every
   other call looks as before. The circles are not a proven edge: Claude's opinion is judged
   only live, and "How sure" still says how far the backtest can be trusted.
+- **The green circles' test**, written down on 13 Dec 2026 before any call counted for it,
+  and not changed once calls are counted. Every call sent with the circles from then on is
+  counted (`d_circle_calls`) and judged on its own score **after Avanza's costs** (the 16:20
+  scoring; calls that never filled do not count). The days are the bets: t is the average
+  of each day's total over its spread across days.
+  - After **60** counted calls: an average **at or below 0R** fails; **above 0R with t of at
+    least 2** passes; anything in between runs on, once, to **120**, where the same line
+    passes and anything else fails.
+  - Until then each circle message carries a second line, "Not proven yet: N of 60
+    green-circle calls scored, x.xxR a call after Avanza's costs so far".
+  - On a **fail** the circles stop by themselves: calls go out as before, with Claude's
+    opinion, just without the circles. On a **pass** they stay, with the result on the
+    second line. A pass means "keep copying small", not a proven edge.
+  - Expect a fail: no setup had an edge after costs, and Avanza's costs are large against a
+    day trade's move. The point is to stop copying a signal that has not earned it. The Day
+    helper page, the 16:20 message and `papertrader d summary` show where it stands.
 - **Not tested on the past, on purpose**: a language model remembers the market it was
   trained on, so a backtest of it would be meaningless (D_RESEARCH.md, fact 7). It is judged
   only forward: the app compares the calls Claude said to take with those it said to skip.

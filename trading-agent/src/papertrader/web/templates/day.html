@@ -88,6 +88,7 @@
     {% set s = desk.split[k] %}<tr><td>{{ label }}</td><td class="n">{{ s.n }}</td><td class="n">{{ s.win|pct(0, false) if s.n else '–' }}</td><td class="n">{{ r(s.avg_r) if s.n else '–' }}</td></tr>{% endfor %}
     {% for s in desk.by_rule %}<tr><td class="muted">&nbsp;&nbsp;held: {{ s.rule }}</td><td class="n">{{ s.n }}</td><td class="n">{{ s.win|pct(0, false) if s.n else '–' }}</td><td class="n">{{ r(s.avg_r) if s.n else '–' }}</td></tr>{% endfor %}
   </table></div>
+  <p class="small"><b>Green circles:</b> {{ desk.circles.line() }} The rule, written before the first counted call: after 60 green-circle calls, an average above 0R after Avanza's costs with t of at least 2 passes and 0R or below fails; in between it runs on once to 120 (docs/D_HELPER.md).</p>
   <p class="small muted">A rule helps if the calls it held back did worse than those it sent; Claude helps if its "take" calls beat its "skip" calls. Both need a few hundred scored calls before the difference means much.
   {% if desk.ai.enabled %}Claude ({{ desk.ai.model }}) this month: ${{ '%.2f'|format(desk.ai_spent) }} of its ${{ '%.0f'|format(desk.ai.monthly_usd) }} cap.{% endif %}</p>
 </section>

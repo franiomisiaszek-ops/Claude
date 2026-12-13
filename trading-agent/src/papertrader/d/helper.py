@@ -62,7 +62,7 @@ from papertrader.d.features import (
     session,
     stocks_in_play,
 )
-from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
+from papertrader.d.models import CallHold, CallReview, CircleCall, DayCall, HelperDay
 from papertrader.d.review import Opinion, Reviewer, brief, opinion_line
 from papertrader.d.rules import Hold, calendar_hold, day_stop, halt_hold, spread_hold
 from papertrader.d.scorecard import cards
@@ -636,7 +636,77 @@ def stands_out(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | No
     return after_costs is not None and after_costs > 0 and bool(avanza_steps(call, cfg))
 
 
-def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None) -> str:
+# The green circles' test, written down on 13 Dec 2026 before any call counted for it
+# (docs/D_HELPER.md, "The green circles' test"). Not to be changed once calls are counted.
+CIRCLE_FIRST = 60  # circle calls scored at the first look
+CIRCLE_LAST = 120  # and at the last, if the first was positive but not clear
+CIRCLE_T = 2.0  # t of the average after Avanza's costs, each day's calls taken as one bet
+
+
+@dataclass(frozen=True)
+class CircleTest:
+    """Where the green circles' test stands: running, passed or failed (then no circles)."""
+
+    state: str  # running | passed | failed
+    n: int  # circle calls counted (all scored so far while running; the deciding look's after)
+    needed: int  # the look being waited for, or the one that decided
+    mean: float | None  # average R a call after Avanza's costs
+    t: float | None  # over the days (one day's calls are one bet); None below two days
+    decided: date | None = None  # the day the deciding call was scored
+
+    def line(self) -> str:
+        after = "" if self.mean is None else f", {self.mean:+.2f}R a call after Avanza's costs"
+        t = "" if self.t is None else f" (t {self.t:.1f}; it needs {CIRCLE_T:.0f})"
+        if self.state == "running":
+            return f"Not proven yet: {self.n} of {self.needed} green-circle calls scored{after}{t}."
+        when = f"{self.decided:%d %b %Y}" if self.decided else "?"
+        if self.state == "passed":
+            return f"The green circles passed their test on {when}: {self.n} calls{after}{t}."
+        return (f"The green circles failed their test on {when}: {self.n} calls{after}{t}. "
+                "They are no longer shown; Claude's opinion still comes with every call.")  # fmt: skip
+
+
+def _mean_t(results: Sequence[tuple[date, float]]) -> tuple[float | None, float | None]:
+    if not results:
+        return None, None
+    mean = sum(r for _, r in results) / len(results)
+    by_day: dict[date, float] = {}
+    for day, r in results:
+        by_day[day] = by_day.get(day, 0.0) + r
+    days = list(by_day.values())
+    if len(days) < 2:
+        return mean, None
+    avg = sum(days) / len(days)
+    sd = math.sqrt(sum((x - avg) ** 2 for x in days) / (len(days) - 1))
+    if sd == 0:
+        return mean, math.copysign(math.inf, avg) if avg else 0.0
+    return mean, avg / (sd / math.sqrt(len(days)))
+
+
+def circle_test(db: Session) -> CircleTest:
+    """The green circles' pre-registered test, on the circle calls scored so far: at the first
+    60, an average at or below 0R after Avanza's costs fails, and one above 0R with t of at
+    least 2 passes; in between it runs on once, to 120, where the same line passes and
+    anything else fails."""
+    calls = db.scalars(select(DayCall).join(CircleCall, CircleCall.call_id == DayCall.id)
+                       .where(DayCall.status == "scored").order_by(DayCall.day, DayCall.id)).all()  # fmt: skip
+    results = [(c.day, float(c.outcome["avanza_r"])) for c in calls
+               if c.outcome and c.outcome.get("avanza_r") is not None]  # fmt: skip
+    for look in (CIRCLE_FIRST, CIRCLE_LAST):
+        if len(results) < look:
+            return CircleTest("running", len(results), look, *_mean_t(results))
+        counted = results[:look]
+        mean, t = _mean_t(counted)
+        assert mean is not None
+        if mean <= 0:
+            return CircleTest("failed", look, look, mean, t, counted[-1][0])
+        if t is not None and t >= CIRCLE_T:
+            return CircleTest("passed", look, look, mean, t, counted[-1][0])
+    return CircleTest("failed", CIRCLE_LAST, CIRCLE_LAST, mean, t, counted[-1][0])
+
+
+def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None = None,
+              circles: CircleTest | None = None) -> str:  # fmt: skip
     d, o, sig = describe(call, cfg), call.odds, call.signal
     side = int(sig["side"])
     verb = "BUY" if side == 1 else "SELL SHORT"
@@ -677,11 +747,20 @@ def call_text(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | Non
     second = opinion_line(review)
     if second:
         lines.append(second)
-    if review is not None and stands_out(call, cfg, review):
+    if circled(call, cfg, review, circles):
+        assert review is not None
         sure = f", {review.confidence} confidence" if review.confidence else ""
         lines.insert(0, f"{TAKE_MARK} TAKE IT ON AVANZA: {_shares(call)} {call.symbol} "
                         f"(Claude says take{sure}) {TAKE_MARK}")  # fmt: skip
+        if circles is not None:
+            lines.insert(1, circles.line())
     return "\n".join(lines)
+
+
+def circled(call: DayCall, cfg: DeskConfig, review: Opinion | CallReview | None,
+            circles: CircleTest | None) -> bool:  # fmt: skip
+    """The call gets the green circles: it stands out and their test has not failed."""
+    return stands_out(call, cfg, review) and (circles is None or circles.state != "failed")
 
 
 def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, feed: LiveFeed,
@@ -786,10 +865,16 @@ def run_minute(sessions: sessionmaker[Session], store: Store, cfg: DeskConfig, f
         for call_id, opinion in opinions.items():
             db.add(CallReview(call_id=call_id, **asdict(opinion)))
         if h.telegram and sent_ids:
+            circles = circle_test(db)
             for call in db.scalars(
                 select(DayCall).where(DayCall.id.in_(sent_ids)).order_by(DayCall.id)
             ):
-                queue(db, "d_helper", call_text(call, cfg, opinions.get(call.id)),
+                said = opinions.get(call.id)
+                if circled(call, cfg, said, circles):  # counted for the circles' test
+                    db.add(
+                        CircleCall(call_id=call.id, day=day, expected_r=call.odds.get("avanza_r"))
+                    )
+                queue(db, "d_helper", call_text(call, cfg, said, circles),
                       dedup_key=f"d-call:{day}:{call.symbol}:{call.setup}")  # fmt: skip
         db.commit()
     reviewed = sum(o.verdict != "none" for o in opinions.values())
@@ -893,6 +978,9 @@ def score_day(sessions: sessionmaker[Session], cfg: DeskConfig, feed: LiveFeed, 
         if split["take"]["n"] or split["skip"]["n"]:
             lines.append(f"Claude's second opinion so far: said take {_brief(split['take'])}; said skip "
                          f"{_brief(split['skip'])}.")  # fmt: skip
+        circles = circle_test(db)
+        if (circles.state == "running" and circles.n) or circles.decided == day:
+            lines.append(circles.line())
         queue(db, "d_helper", "\n".join(lines), dedup_key=f"d-helper-day:{day}")
         db.commit()
     return {"summary": lines[0], "scored": len(scored)}
@@ -940,7 +1028,8 @@ def _record(calls: Sequence[DayCall]) -> dict[str, Any]:
 
 
 __all__ = [
-    "TAKE_MARK", "AlpacaFeed", "Live", "LiveFeed", "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text",
-    "choose", "describe", "exit_messages", "how_sure", "load_odds", "record", "records", "run_minute", "score_day",
-    "size_for", "stands_out", "wilson",
+    "CIRCLE_FIRST", "CIRCLE_LAST", "CIRCLE_T", "TAKE_MARK", "AlpacaFeed", "CircleTest", "Live", "LiveFeed",
+    "NotReady", "Odds", "avanza_steps", "backtest_files", "call_text", "choose", "circle_test", "circled", "describe",
+    "exit_messages", "how_sure", "load_odds", "record", "records", "run_minute", "score_day", "size_for",
+    "stands_out", "wilson",
 ]  # fmt: skip

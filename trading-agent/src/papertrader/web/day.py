@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from papertrader.d.events import NAMES as EVENT_NAMES
 from papertrader.d.events import events_on, known_until
 from papertrader.d.features import ny_time
-from papertrader.d.helper import NAMES, avanza_steps, describe, record, records
+from papertrader.d.helper import NAMES, avanza_steps, circle_test, describe, record, records
 from papertrader.d.models import CallHold, CallReview, DayCall, HelperDay
 from papertrader.d.review import PURPOSE
 from papertrader.db.models import ApiUsage
@@ -78,6 +78,7 @@ def day_desk(view: Any, now: datetime) -> dict[str, Any]:
         rows = [_call(c, cfg, holds.get(c.id), reviews.get(c.id)) for c in calls]
         overall = _clean(record(db))
         split = records(db)
+        circles = circle_test(db)
         month = at_new_york(now.astimezone(NEW_YORK).date().replace(day=1), time(0))
         spent = db.scalar(select(func.coalesce(func.sum(ApiUsage.cost_usd), 0.0)).where(
             ApiUsage.purpose == PURPOSE, ApiUsage.ts >= month))  # fmt: skip
@@ -110,5 +111,5 @@ def day_desk(view: Any, now: datetime) -> dict[str, Any]:
         "rules": cfg.helper.rules, "events": [EVENT_NAMES[k] for k in events_on(day)], "events_until": known_until(),
         "split": {k: _clean(v) for k, v in split.items() if k != "by_rule"},
         "by_rule": [{"rule": RULES.get(k, k), **_clean(v)} for k, v in split["by_rule"].items()],
-        "ai": cfg.helper.ai, "ai_spent": float(spent or 0.0),
+        "ai": cfg.helper.ai, "ai_spent": float(spent or 0.0), "circles": circles,
     }  # fmt: skip

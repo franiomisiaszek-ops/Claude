@@ -12,8 +12,8 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from papertrader.d.models import DBase, MachineOrder, MachinePlan, MachineValue
-from papertrader.d.record import NotReady, note_failures, record
+from papertrader.d.models import DBase, MachineOrder, MachinePayout, MachinePlan, MachineValue
+from papertrader.d.record import NotReady, note_failures, payouts, record, with_payouts
 from papertrader.db.base import Base
 from papertrader.db.session import make_session_factory
 from papertrader.ingest.timeutil import NEW_YORK
@@ -70,17 +70,26 @@ class Broker:
 
 
 class Prices:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
+    """SGOV pays `paid` a share on the last day of HISTORY (the ex-date): its closes as traded
+    are higher before that by the payout, the closes with payouts added back are not."""
+
+    def __init__(self, fail: bool = False, paid: float = 0.0) -> None:
+        self.fail, self.paid = fail, paid
 
     def stock_bars(self, symbols: Sequence[str], timeframe: str, start: datetime, end: datetime, *,
                    adjustment: str) -> dict[str, list[dict[str, Any]]]:  # fmt: skip
-        assert timeframe == "1Day" and adjustment == "all"  # dividends added back
+        assert timeframe == "1Day" and adjustment in (
+            "all",
+            "raw",
+        )  # dividends added back, or as traded
         if self.fail:
             raise RuntimeError("no prices")
         days = [d for d, _ in HISTORY]
+        adjusted = [100.0 + k / 100 for k in range(len(days))]
+        scale = (adjusted[-2] + self.paid) / adjusted[-2] if adjustment == "raw" else 1.0
+        sgov = [c * (scale if k < len(days) - 1 else 1.0) for k, c in enumerate(adjusted)]
         return {"SPY": [{"t": f"{d}T05:00:00Z", "c": 600.0 + k} for k, d in enumerate(days)],
-                "SGOV": [{"t": f"{d}T05:00:00Z", "c": 100.0 + k / 100} for k, d in enumerate(days)]}  # fmt: skip
+                "SGOV": [{"t": f"{d}T05:00:00Z", "c": c} for d, c in zip(days, sgov, strict=True)]}  # fmt: skip
 
 
 def seed(sessions: sessionmaker[Session], note: str | None = None) -> None:
@@ -161,3 +170,64 @@ def test_failures_are_read_back_from_a_plans_note() -> None:
 def test_the_biggest_drop_is_measured_from_the_peak() -> None:
     assert drawdown([100, 110, 99, 120, 108]) == pytest.approx(99 / 110 - 1)
     assert drawdown([100, 101, 102]) == 0.0
+
+
+def test_a_payout_is_found_from_the_closes_with_and_without_it() -> None:
+    days = [date(2026, 12, d) for d in (14, 15, 16, 17, 18)]
+    raw = dict(
+        zip(days, [100.30, 100.33, 100.01, 100.04, 50.02], strict=True)
+    )  # 16th: ex-date; 18th: a split
+    factor = 1 - 0.35 / 100.33  # the usual way a payout is taken out of the earlier closes
+    adjusted = {d: raw[d] * (factor if d < days[2] else 1.0) for d in days[:4]} | {days[4]: 100.04}
+    assert payouts(adjusted, raw) == {
+        days[2]: pytest.approx(0.35)
+    }  # not the split, not the quiet days
+    assert payouts(adjusted, adjusted) == {}
+
+
+def test_the_t_bill_funds_payouts_are_credited_for_the_shares_held(
+    sessions: sessionmaker[Session],
+) -> None:
+    seed(sessions)
+    out = record(sessions, desk(), Broker(), Prices(paid=0.35), NOW)
+    assert out["payouts"] == 1 and "1 SGOV payouts credited" in out["summary"] and not out["notes"]
+    with sessions() as db:
+        (paid,) = db.scalars(select(MachinePayout)).all()
+        # the 10 SGOV bought on the 30th were held at the close before the ex-date (2 Dec)
+        assert (paid.day, paid.symbol, paid.shares) == (date(2026, 12, 2), "SGOV", 10.0)
+        assert paid.per_share == pytest.approx(0.35) and paid.amount == pytest.approx(3.5)
+        rows = list(db.scalars(select(MachineValue).order_by(MachineValue.day)).all())
+        added = [v - r.equity for v, r in zip(with_payouts(rows, [paid]), rows, strict=True)]
+        assert added[:-1] == [0.0] * 4 and added[-1] == pytest.approx(3.5)  # from the ex-date on
+    record(sessions, desk(), Broker(), Prices(paid=0.35), NOW + timedelta(days=1))
+    with sessions() as db:
+        assert len(db.scalars(select(MachinePayout)).all()) == 1  # nothing twice
+
+
+def test_the_monthly_check_written_before_the_build() -> None:
+    """Idea 1's pre-registered test (docs/IDEAS.md): over a month, the credit equals, within
+    0.02% of the account, the fund's return with payouts less its return without, times the
+    average value of the fund held. A month with one payout and a small sale before it."""
+    days = [
+        date(2027, 1, 4) + timedelta(days=k)
+        for k in range(28)
+        if (date(2027, 1, 4) + timedelta(days=k)).weekday() < 5
+    ]
+    ex, paid, account = days[10], 0.36, 100_000.0
+    raw = {d: 100.30 + 0.013 * k - (paid if d >= ex else 0.0) for k, d in enumerate(days)}
+    adjusted = {d: raw[d] * (1 - paid / raw[days[9]] if d < ex else 1.0) for d in days}
+    shares = {d: 600.0 if k < 6 else 560.0 for k, d in enumerate(days)}  # sold 40 on the 7th day
+    per_share = payouts(adjusted, raw)
+    assert list(per_share) == [ex]
+    credit = per_share[ex] * shares[days[9]]
+    with_paid = adjusted[days[-1]] / adjusted[days[0]] - 1
+    plain = raw[days[-1]] / raw[days[0]] - 1
+    held = sum(shares[d] * raw[d] for d in days) / len(days)
+    assert abs(credit - (with_paid - plain) * held) < 0.0002 * account
+    rows = [MachineValue(day=d, equity=account, tbills=adjusted[d]) for d in days]
+    bonus = with_payouts(
+        rows, [MachinePayout(day=ex, symbol="SGOV", per_share=paid, shares=560.0, amount=credit)]
+    )
+    assert bonus[9] == account and bonus[-1] == pytest.approx(
+        account + credit * adjusted[days[-1]] / adjusted[ex]
+    )
