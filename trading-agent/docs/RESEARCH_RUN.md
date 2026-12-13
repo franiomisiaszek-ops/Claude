@@ -22,7 +22,8 @@ call `list_computer_folders`, then `request_computer_folder` for
 `C:\Users\frani\Documents\Claude\trading-agent` (the owner taps "allow" on their phone; if they
 do not answer, carry on without the numbers and say so). As of 13 Dec 2026 the PC does not
 offer the folder to cloud sessions; then use the `d summary` output the owner pasted into the
-session, if any, or carry on without it. Once attached, run only these, which read and change
+session, if any, or carry on without it (no card for the research run itself: reading the
+numbers is not worth waking the owner on a Sunday morning). Once attached, run only these, which read and change
 nothing:
 
 ```
@@ -91,12 +92,22 @@ idea N" or "drop idea N").
    ```
 
    or, if they approve the Remote Control attach, run it there (in Git Bash:
-   `MSYS_NO_PATHCONV=1 schtasks /run /tn pt-update`). If the folder cannot be attached, give
-   the owner a one-line prompt to paste into a session they start from their phone on the PC
-   (Claude app > Code > new session > computer DESKTOP-TT2HU7E, folder trading-agent), which
-   runs on the PC itself: "Run schtasks /run /tn pt-update, wait 3 minutes, then show
-   docker compose ps and docker compose exec app-d papertrader d summary. Change nothing
-   else." Wait about three minutes, then check
+   `MSYS_NO_PATHCONV=1 schtasks /run /tn pt-update`). If the folder cannot be attached, the
+   step runs in a session on the PC itself, which the owner starts with one tap:
+   - put a card in the app with `start_session` (target `local`, host `DESKTOP-TT2HU7E`,
+     initiation `user_asked`), titled "Tap to run: ..." and with this prompt: "In
+     C:\Users\frani\Documents\Claude\trading-agent, run schtasks /run /tn pt-update, wait
+     3 minutes, then show docker compose ps and docker compose exec app-d papertrader d
+     summary. Change nothing and run nothing else.";
+   - right after, send a push notification that says what to tap and why, in one line;
+   - if it is trading hours, do neither now: schedule a `send_later` reminder to this session
+     for the next allowed time (23:35, or 09:00 at weekends), and put the card and the
+     notification out then;
+   - if the card does not start on that PC, give the same prompt for the owner to paste into
+     a session started from their phone (Claude app > Code > new session > DESKTOP-TT2HU7E,
+     folder trading-agent).
+
+   Wait about three minutes, then check
    `docker compose ps` (every service Up, `app` still on `papertrader:a-frozen`) and the end of
    `C:\Users\frani\pt-update.log`.
 3. Move the idea to "Done" in `docs/IDEAS.md` with the commit and the date it went live.
