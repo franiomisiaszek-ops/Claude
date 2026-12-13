@@ -93,19 +93,17 @@ idea N" or "drop idea N").
 
    or, if they approve the Remote Control attach, run it there (in Git Bash:
    `MSYS_NO_PATHCONV=1 schtasks /run /tn pt-update`). If the folder cannot be attached, the
-   step runs in a session on the PC itself, which the owner starts with one tap:
-   - put a card in the app with `start_session` (target `local`, host `DESKTOP-TT2HU7E`,
-     initiation `user_asked`), titled "Tap to run: ..." and with this prompt: "In
-     C:\Users\frani\Documents\Claude\trading-agent, run schtasks /run /tn pt-update, wait
-     3 minutes, then show docker compose ps and docker compose exec app-d papertrader d
-     summary. Change nothing and run nothing else.";
-   - right after, send a push notification that says what to tap and why, in one line;
-   - if it is trading hours, do neither now: schedule a `send_later` reminder to this session
-     for the next allowed time (23:35, or 09:00 at weekends), and put the card and the
-     notification out then;
-   - if the card does not start on that PC, give the same prompt for the owner to paste into
-     a session started from their phone (Claude app > Code > new session > DESKTOP-TT2HU7E,
-     folder trading-agent).
+   step runs in a session on the PC itself, which the owner starts from their phone (Claude
+   app > Code > new session > DESKTOP-TT2HU7E, folder trading-agent). Do not use a
+   `start_session` card for it: tested on 13 Dec 2026, the card started a cloud session,
+   which cannot reach the PC.
+   - End the message with the line to paste, alone in a code block so it copies with one
+     tap: "In C:\Users\frani\Documents\Claude\trading-agent, run schtasks /run /tn
+     pt-update, wait 3 minutes, then show docker compose ps and docker compose exec app-d
+     papertrader d summary. Change nothing and run nothing else."
+   - Right after, send a push notification saying a PC step is waiting, in one line.
+   - If it is trading hours, do neither now: schedule a `send_later` reminder to this session
+     for the next allowed time (23:35, or 09:00 at weekends), and send both then.
 
    Wait about three minutes, then check
    `docker compose ps` (every service Up, `app` still on `papertrader:a-frozen`) and the end of
