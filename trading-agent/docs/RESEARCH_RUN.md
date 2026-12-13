@@ -1,6 +1,7 @@
 # The weekly research run
 
-Every Sunday morning a scheduled Claude session looks for ways to make the systems better, with
+Every Sunday morning a scheduled run, in the Claude session that set it up (it has the
+repository and can push), looks for ways to make the systems better, with
 the most effort on System D. It writes at most three ideas to `docs/IDEAS.md`, each one a
 ready-to-use prompt, and changes no code. Nothing is built until the owner replies
 "do idea N". This file is the run's standing instructions.
@@ -38,6 +39,10 @@ old folder `C:\Users\frani\Claude\trading-agent`.
 Work in this order of effort: D's day-trading helper and money machine first, then data and
 reliability for all systems, then anything else. Use web search for papers, practitioner
 write-ups and data sources; some sites are blocked by the network rules, which is fine.
+
+Take the time it needs: a run of a few minutes is too short. Look at several candidates
+before choosing, read the sources rather than only the search results, and check every number
+an idea quotes against its source or against our own code and docs.
 
 The rules every idea must respect:
 
