@@ -20,8 +20,10 @@ repeating ideas), `docs/PREREGISTRATION.md`, `docs/D_LAB.md`, `docs/D_HELPER.md`
 The cloud cannot see the PC's database. If the owner shared the folder through Remote Control,
 call `list_computer_folders`, then `request_computer_folder` for
 `C:\Users\frani\Documents\Claude\trading-agent` (the owner taps "allow" on their phone; if they
-do not answer, carry on without the numbers and say so). Once attached, run only these, which
-read and change nothing:
+do not answer, carry on without the numbers and say so). As of 13 Dec 2026 the PC does not
+offer the folder to cloud sessions; then use the `d summary` output the owner pasted into the
+session, if any, or carry on without it. Once attached, run only these, which read and change
+nothing:
 
 ```
 docker compose exec app-d papertrader d summary
@@ -89,7 +91,12 @@ idea N" or "drop idea N").
    ```
 
    or, if they approve the Remote Control attach, run it there (in Git Bash:
-   `MSYS_NO_PATHCONV=1 schtasks /run /tn pt-update`). Wait about three minutes, then check
+   `MSYS_NO_PATHCONV=1 schtasks /run /tn pt-update`). If the folder cannot be attached, give
+   the owner a one-line prompt to paste into a session they start from their phone on the PC
+   (Claude app > Code > new session > computer DESKTOP-TT2HU7E, folder trading-agent), which
+   runs on the PC itself: "Run schtasks /run /tn pt-update, wait 3 minutes, then show
+   docker compose ps and docker compose exec app-d papertrader d summary. Change nothing
+   else." Wait about three minutes, then check
    `docker compose ps` (every service Up, `app` still on `papertrader:a-frozen`) and the end of
    `C:\Users\frani\pt-update.log`.
 3. Move the idea to "Done" in `docs/IDEAS.md` with the commit and the date it went live.
